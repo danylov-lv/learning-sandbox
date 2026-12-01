@@ -43,15 +43,15 @@ MODULES: dict[str, Module] = {
     ),
     "05-storage-and-formats": Module(
         "05-storage-and-formats", "python", "heavy",
-        "MinIO plus multi-GB Parquet/Delta datasets; not feasible on a hosted runner",
+        "SeaweedFS plus multi-GB Parquet/Delta datasets; not feasible on a hosted runner",
     ),
     "06-distributed-processing-spark": Module(
         "06-distributed-processing-spark", "python", "heavy",
-        "PySpark cluster plus MinIO; not feasible on a hosted runner",
+        "PySpark plus SeaweedFS; not feasible on a hosted runner",
     ),
     "07-pipelines-and-orchestration": Module(
         "07-pipelines-and-orchestration", "python", "heavy",
-        "Airflow plus Postgres plus MinIO multi-container stack; not feasible on a hosted runner",
+        "Airflow plus Postgres plus SeaweedFS multi-container stack; not feasible on a hosted runner",
     ),
     "08-streaming": Module(
         "08-streaming", "python", "heavy",

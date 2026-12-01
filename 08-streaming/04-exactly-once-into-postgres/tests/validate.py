@@ -47,19 +47,19 @@ PRICE_SUM_TOTAL_TOLERANCE = 0.10
 
 
 def _drop_result_state(conn):
-    """Force a clean slate for the graded table. Also defensively drop the
-    two most likely names a learner would pick for their private dedup /
-    offset-storage table, so a stale table from a previous attempt at this
-    task can't quietly make the run look correct for the wrong reason. We
-    deliberately do NOT know (and should not need to know) the learner's
-    actual private table name beyond these common candidates -- a
-    resumable consumer must in any case tolerate a fresh start with none
-    of its own state present."""
-    cur = conn.cursor()
-    cur.execute("CREATE SCHEMA IF NOT EXISTS core")
-    cur.execute("CREATE SCHEMA IF NOT EXISTS ops")
-    cur.execute("DROP TABLE IF EXISTS core.t04_category_totals")
-    cur.execute("DROP TABLE IF EXISTS ops.t04_offsets, ops.t04_seen CASCADE")
+    """Clear the result and the exercise-owned tables permitted by the brief."""
+    from psycopg import sql
+
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT c.relname FROM pg_class AS c "
+            "JOIN pg_namespace AS n ON n.oid = c.relnamespace "
+            "WHERE n.nspname = 'ops' AND c.relkind IN ('r', 'p') "
+            "AND starts_with(c.relname, 't04_')"
+        )
+        tables = [sql.Identifier("core", "t04_category_totals")]
+        tables.extend(sql.Identifier("ops", name) for (name,) in cur.fetchall())
+        cur.execute(sql.SQL("DROP TABLE IF EXISTS {}").format(sql.SQL(", ").join(tables)))
     conn.commit()
 
 

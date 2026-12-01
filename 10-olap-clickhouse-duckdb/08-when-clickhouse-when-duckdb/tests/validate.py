@@ -58,7 +58,7 @@ def extract_section_content(text, heading):
         return None
 
     start = match.end()
-    next_heading = re.search(r"\n##", text[start:])
+    next_heading = re.search(r"(?m)^#{1,2}(?:[ \t]+|$)", text[start:])
     end = start + next_heading.start() if next_heading else len(text)
     return text[start:end].strip()
 

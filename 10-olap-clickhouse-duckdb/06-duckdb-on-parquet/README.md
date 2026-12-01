@@ -70,8 +70,8 @@ Implement all three functions in `src/lake.py`:
    pruning. Add `filename=true` to `read_parquet(...)` (a virtual column
    holding each row's source file path), filter `WHERE category = ...` on
    the *partition column*, and return the distinct file path(s) DuckDB
-   touched. Filtered to one category, this should be exactly one file --
-   proof DuckDB never opened the other seven partitions' files.
+   returned rows from. The validator also profiles the actual query to
+   check that the partition filter restricted execution to one file.
 3. **`total_rows(con)`** -- `count(*)` over the entire lake, no filter. Must
    equal ground truth's `n_observations`.
 
@@ -104,8 +104,8 @@ It:
   and that the category set matches exactly (no missing, no extra).
 - Runs `one_category_files(con, "electronics")` and asserts it returns
   **exactly one** file path, and that the path contains
-  `category=electronics` -- the structural proof that filtering on the
-  partition column pruned the other 7 partitions instead of scanning all 8.
+  `category=electronics`. DuckDB's query profile must show that the full
+  lake glob was pruned to a single file before scanning.
 - Prints a `PASSED` message with the observed row count and the single
   pruned file path, or `NOT PASSED: <reason>` and exits 1 on any failure --
   including the lake being absent, a function still raising

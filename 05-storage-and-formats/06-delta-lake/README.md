@@ -42,7 +42,7 @@ that predates that column.
 
 - `data/raw/part-*.jsonl` and `data/ground-truth.json` from the module
   generator (see the module README to (re)generate).
-- MinIO running and the `price-lake` bucket initialized using the [module setup](../README.md#start-minio-for-tasks-05-and-06). Credentials are in `harness/common.py`.
+- The `price-lake` bucket in the S3-compatible store from the [module setup](../README.md#start-object-storage-for-tasks-05-and-06). The endpoint and credentials are in `harness/common.py`.
 - `src/delta_pipeline.py` — a scaffold with the full contract for each
   function in its docstring. You implement all of it.
 - `tests/validate.py` — the validator.
@@ -95,18 +95,14 @@ Then, in `if __name__ == "__main__":`, run steps 1-4 in order against a
 local table at `data/delta/snapshots`. `data/delta/` is gitignored — it is
 your scratch output, not tracked.
 
-### And once more, on MinIO
+### Write the Delta table to S3
 
-Everything above works identically against an S3-compatible object store —
-that is the entire point of a table format built on object storage rather
-than a filesystem, not a filesystem-specific trick. After the local run,
+Delta Lake also works on S3-compatible storage. After the local run,
 repeat steps 1-2 only (no schema evolution, no compaction) against
 `s3://price-lake/delta/snapshots`, passing `storage_options` to
 `write_deltalake`/`DeltaTable`. You will need to figure out which
-`storage_options` keys make delta-rs talk to MinIO instead of real AWS —
-wrong-endpoint or wrong-scheme failures here are informative, not just
-annoying; read them. `harness/common.py` has the MinIO endpoint and
-credentials to build the options dict from.
+`storage_options` keys point delta-rs to the local S3 store.
+Use `s3_endpoint()` and the credentials in `harness/common.py` to build the options dict.
 
 Run:
 
@@ -119,13 +115,13 @@ Fill in `NOTES.md`: how many versions did the finished table have, and
 what operation was each one? How many files existed in the last month's
 partition right before compaction, and right after? What broke (if
 anything) the first time you tried the vacuum call, and why does the
-default retention window exist? For the MinIO run, what
+default retention window exist? For the S3 run, what
 `storage_options` did you end up needing, and what error told you which
 one was missing?
 
 ## Completion criteria
 
-`tests/validate.py` prints `PASSED`. It checks the local table at `data/delta/snapshots` and the MinIO table:
+`tests/validate.py` prints `PASSED`. It checks the local table at `data/delta/snapshots` and the S3 table:
 
 - the latest version's row count equals `ground-truth.json`'s
   `total_rows`, and per-month price sums match `price_sum_by_month`
@@ -141,11 +137,10 @@ one was missing?
   files removed than added, by a wide margin, and the last month's
   partition ends up with only a handful of physical files after
   compaction — while the row count is unchanged from before compaction;
-- the MinIO table at `s3://price-lake/delta/snapshots` loads, has at least
+- the S3 table at `s3://price-lake/delta/snapshots` loads, has at least
   one commit past its initial write, and its row count equals
-  `total_rows` (the local table's initial load + appends have no
-  MinIO-side compaction step, so its file count will look different from
-  the local table — that is expected);
+  `total_rows`. The S3 run stops after its appends, so its file count can
+  differ from the locally compacted table;
 - `NOTES.md` filled in beyond the template.
 
 ## Estimated evenings

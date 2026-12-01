@@ -16,7 +16,7 @@ three engines over the same data so you can compare them directly:
   index* (part/granule pruning), materialized views for streaming
   aggregation, `ReplacingMergeTree` for dedup, and `TTL` for lifecycle.
 - **Postgres** — the OLTP row-store baseline, kept deliberately index-light,
-  for a fair "row store vs columnar" contrast at 50M rows.
+  for comparison with the ClickHouse setup at up to 50M rows.
 - **DuckDB** — a zero-server engine that queries a Parquet lake directly.
 
 ## Stack

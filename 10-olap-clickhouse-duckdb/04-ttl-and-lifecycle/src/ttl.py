@@ -12,7 +12,7 @@ is. That is not a bug; it is exactly how TTL is documented to behave. It
 means a short script that inserts data and expects expired rows to be gone
 immediately has to explicitly force the check, rather than wait for it.
 
-You implement four functions:
+You implement five functions:
 
   1. `create_table_with_ttl(client)` -- create the TTL-bearing table
      (idempotent).
@@ -100,11 +100,8 @@ def load_from_raw(client) -> None:
 
     Do not filter anything out yourself here -- every row, including ones
     already older than 15 months by wall-clock time, must land in the
-    table first. The TTL deleting them is ClickHouse's job, exercised by
-    `force_ttl`, not something you pre-filter in this INSERT. Immediately
-    after this call, the table should still hold every row you just
-    inserted: nothing has merged yet, so nothing has been checked against
-    the TTL.
+    table first. ClickHouse handles deletion through TTL. The validator pauses
+    background merges until it has checked the unfiltered copy.
     """
     raise NotImplementedError
 
@@ -128,11 +125,10 @@ def force_ttl(client) -> None:
         apply TTL expressions for existing parts explicitly, without you
         having to reach for a general-purpose merge command to get there.
 
-    Whichever you choose, this call must block until the deletion has
-    actually happened -- `client.command(...)` on either statement waits
-    for the operation to finish before returning, which is what makes the
-    very next SELECT in this task's flow see the post-TTL state
-    deterministically, rather than racing a background process.
+    Whichever you choose, wait until the deletion has finished before
+    returning. `OPTIMIZE ... FINAL` waits for the merge. A `MATERIALIZE TTL`
+    mutation is asynchronous by default, so use a synchronous mutation
+    setting or wait for it to complete explicitly.
     """
     raise NotImplementedError
 

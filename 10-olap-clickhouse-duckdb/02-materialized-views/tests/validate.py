@@ -26,10 +26,13 @@ from harness.common import (  # noqa: E402
     ch_client,
     ch_command,
     ch_query,
+    check_daily_rollup,
+    check_incremental_rollup,
     guarded,
     load_ground_truth,
     not_passed,
     passed,
+    read_daily_rollup,
 )
 
 import mv  # noqa: E402
@@ -72,23 +75,6 @@ def _stream_corpus(client, n_batches):
     return total
 
 
-def _actual_rollup(client):
-    sql = mv.final_rollup_query()
-    if not isinstance(sql, str) or not sql.strip():
-        not_passed("final_rollup_query() did not return a non-empty SQL string")
-    rows = ch_query(sql, client=client)
-    result = {}
-    for day, category, count, price_sum in rows:
-        key = f"{day}|{category}"
-        if key in result:
-            not_passed(
-                f"final_rollup_query() returned more than one row for key {key!r} -- "
-                "the partials were not fully collapsed"
-            )
-        result[key] = {"count": int(count), "price_sum": float(price_sum)}
-    return result
-
-
 @guarded
 def main():
     gt = load_ground_truth()
@@ -99,25 +85,9 @@ def main():
         _drop_all_t02(client)
 
         mv.create_pipeline(client)
-
-        for name in (LANDING_TABLE, TARGET_TABLE):
-            exists = ch_query(
-                "EXISTS TABLE {name:Identifier}", params={"name": name}, client=client
-            )
-            if not exists or not exists[0][0]:
-                not_passed(f"create_pipeline() did not create table {name!r}")
-        exists_mv = ch_query(
-            "EXISTS TABLE {name:Identifier}", params={"name": MV_NAME}, client=client
+        check_incremental_rollup(
+            client, LANDING_TABLE, TARGET_TABLE, MV_NAME, mv.final_rollup_query, PRICE_SUM_TOLERANCE
         )
-        if not exists_mv or not exists_mv[0][0]:
-            not_passed(f"create_pipeline() did not create materialized view {MV_NAME!r}")
-
-        before = ch_query(f"SELECT count() FROM {LANDING_TABLE}", client=client)[0][0]
-        if before != 0:
-            not_passed(
-                f"{LANDING_TABLE} already had {before} rows right after create_pipeline() -- "
-                "expected an empty landing table (no POPULATE, no pre-existing data)"
-            )
 
         _stream_corpus(client, N_BATCHES)
 
@@ -129,31 +99,11 @@ def main():
                 "(sum of observations_raw) -- the batches did not cover the whole corpus"
             )
 
-        actual = _actual_rollup(client)
-
-        expected_keys = set(expected.keys())
-        actual_keys = set(actual.keys())
-        if actual_keys != expected_keys:
-            missing = expected_keys - actual_keys
-            extra = actual_keys - expected_keys
-            detail = []
-            if missing:
-                detail.append(f"missing {len(missing)} e.g. {sorted(missing)[:5]}")
-            if extra:
-                detail.append(f"extra {len(extra)} e.g. {sorted(extra)[:5]}")
-            not_passed(f"daily_category key set mismatch: {'; '.join(detail)}")
-
-        for key, exp in expected.items():
-            got = actual[key]
-            if got["count"] != exp["count"]:
-                not_passed(
-                    f"key {key!r}: count={got['count']}, expected {exp['count']} exactly"
-                )
-            if abs(got["price_sum"] - exp["price_sum"]) > PRICE_SUM_TOLERANCE:
-                not_passed(
-                    f"key {key!r}: price_sum={got['price_sum']}, expected {exp['price_sum']} "
-                    f"within {PRICE_SUM_TOLERANCE}"
-                )
+        check_daily_rollup(
+            read_daily_rollup(client, mv.final_rollup_query(), TARGET_TABLE),
+            expected,
+            PRICE_SUM_TOLERANCE,
+        )
 
         passed(
             f"{len(expected)} (day, category) keys matched ground truth exactly "

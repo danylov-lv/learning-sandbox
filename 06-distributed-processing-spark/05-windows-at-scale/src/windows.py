@@ -134,22 +134,12 @@ def price_change_per_product(spark, events_df):
          naturally when prev_price is null, i.e. a product with only one
          valid observation).
 
-    This dataset's captured_at timestamps are effectively unique per
-    product among http_status==200 rows (verify this assumption on your
-    own machine — two valid snapshots of the same product at the exact
-    same second would make "the previous row" ambiguous, and both this
-    function and the validator's independent reference need to agree on
-    which row that is).
-
-    The validator does not compare this function's output to
-    `ground-truth.json` (there is no lag-based aggregate in it) — instead
-    it builds its own reference for the same quantity using only
-    `groupBy`/`join` (no window function at all) and checks that your
-    window-based answer and its groupBy/join answer agree on every
-    product. That agreement, not a fixed expected value, is the point:
-    a window and a hand-rolled "find the max, then find the max of what's
-    left" pipeline are two ways of computing the same thing, and they had
-    better produce the same numbers.
+    Events can share a captured_at timestamp. Treat them as distinct
+    observations, and use the same order for the lag and the latest row.
+    The validator accepts any ordering within a tied timestamp group.
+    It finds the latest timestamp and the preceding distinct timestamp
+    independently using groupBy and joins, then checks which observations
+    can appear last and second-to-last.
 
     Returns:
         a DataFrame with columns (product_id, latest_price,

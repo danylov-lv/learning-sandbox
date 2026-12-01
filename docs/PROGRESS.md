@@ -69,7 +69,7 @@ Flat checklist of all tasks across all modules. Checkboxes are ticked as tasks a
 - [ ] 02-compression-codecs — snappy/gzip/zstd hot-tier and archive-tier codec choice
 - [ ] 03-row-groups-and-pushdown — row-group size and sort order for predicate pushdown
 - [ ] 04-partitioned-datasets — hive-partitioned lake vs a high-cardinality partition trap
-- [ ] 05-minio-object-store — lake upload to MinIO and LIST/GET cost of small files
+- [ ] 05-minio-object-store — lake upload to S3 and LIST/GET cost of small files
 - [ ] 06-delta-lake — Delta Lake commits, schema evolution, compaction, and time travel
 - [ ] 07-duckdb-taste — DuckDB SQL over the partitioned Parquet lake with pruning proof
 - [ ] 08-capstone-lake-layout (capstone)
@@ -87,7 +87,7 @@ Flat checklist of all tasks across all modules. Checkboxes are ticked as tasks a
 - [ ] 06-parquet-to-minio-s3a — partitioned Parquet on object storage, partition pruning
 - [ ] 07-polars-calibration — same job in polars vs Spark, when Spark is overkill
 - [ ] 08-capstone-scrape-lake (capstone)
-  - [ ] CP1: pipeline — raw dumps to enriched silver lake on MinIO
+  - [ ] CP1: pipeline — raw dumps to enriched silver lake on S3
   - [ ] CP2: shuffle tuning — naive vs tuned job, measured in the Spark UI
   - [ ] CP3: design memo — DESIGN.md defended with measurements, incl. the polars verdict
 
@@ -99,7 +99,7 @@ Flat checklist of all tasks across all modules. Checkboxes are ticked as tasks a
 - [ ] 04-poison-records-and-alerting — classify and quarantine malformed/invalid records, alert on degradation
 - [ ] 05-contract-gate-pandera — pandera schema as a boundary contract, route violations to quarantine
 - [ ] 06-contract-evolution — catch additive + type-change drift, evolve the schema without breaking downstream
-- [ ] 07-spark-stage-silver-lake — orchestrate the module 06 Spark job as a stage, write a partitioned silver lake to MinIO
+- [ ] 07-spark-stage-silver-lake — orchestrate the module 06 Spark job as a stage, write a partitioned silver lake to S3
 - [ ] 08-dbt-marts-over-oltp — dbt staging views + daily-GMV marts over module 02's OLTP Postgres, tests and incremental stability
 - [ ] 09-prefect-migration — port the incremental load to Prefect + written Airflow-vs-Prefect comparison
 - [ ] 10-capstone-end-to-end (capstone)
@@ -406,7 +406,7 @@ actually checks, per push/PR:
 - **Light-module service-container boot** — for modules whose
   `docker-compose.yml` is just Postgres/Redis/Mongo (01, 03, 10, 12), CI
   actually brings the containers up and waits for healthy; heavier stacks
-  (Spark, Airflow, ClickHouse, redpanda, Debezium, MinIO, GPU-bound Ollama)
+  (Spark, Airflow, ClickHouse, redpanda, Debezium, SeaweedFS, GPU-bound Ollama)
   are skipped live with a stated reason, static-checked only.
 - **Repo-wide guards** (`repo_guards.py`) — no tracked junk, no pending
   `GENERATION_STATE.md` items, the registry matches the real module

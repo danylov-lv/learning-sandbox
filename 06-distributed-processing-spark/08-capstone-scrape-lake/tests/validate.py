@@ -11,16 +11,15 @@ Three checkpoints:
         region map) matches the lake's actual per-region counts;
         region/vertical/tier columns present; layout is month=<value>
         directories with a small, bounded file count per partition; the
-        returned plan shows at least two BroadcastHashJoin occurrences and
-        no SortMergeJoin.
+        returned plan shows two distinct BroadcastHashJoin nodes and no
+        SortMergeJoin.
 
 --cp2   Calls the learner's src/tuned.py run_naive(...) and run_tuned(...)
         directly against the CP1 silver lake (fails cleanly if it isn't
-        there yet). Checks: both DataFrames' collected results agree
-        (region, sum_delta, avg_delta, n) within tolerance; the naive
-        plan contains a SortMergeJoin; the tuned plan's "== Final Plan =="
-        section (or the whole plan, if AQE produced no such section)
-        contains a BroadcastHashJoin and no SortMergeJoin there; and
+        there yet). Checks: both DataFrames agree with an independent
+        month-over-month result per region; the naive plan contains a
+        SortMergeJoin; the tuned plan's "== Final Plan ==" section
+        contains two BroadcastHashJoin nodes and no SortMergeJoin; and
         results-local.json (written separately by tests/bench.py, not by
         this validator) shows tuned_seconds meaningfully below
         naive_seconds.
@@ -36,6 +35,7 @@ SparkSession with s3a wired up):
 """
 
 import argparse
+import math
 import sys
 from pathlib import Path
 
@@ -48,13 +48,16 @@ from harness.common import (  # noqa: E402
     REFERENCE_DIR,
     RAW_EVENTS_DIR,
     S3_BUCKET,
+    adaptive_final_plan,
     approx,
     check_notes_filled,
+    count_plan_nodes,
+    get_plan,
     load_ground_truth,
     load_learner_module,
     load_results,
     passed,
-    plan_has,
+    read_reference,
 )
 
 SILVER_DEST = f"s3a://{S3_BUCKET}/capstone/silver"
@@ -62,9 +65,11 @@ NOTES_PATH = TASK_ROOT / "NOTES.md"
 DESIGN_PATH = TASK_ROOT / "DESIGN.md"
 RESULTS_PATH = TASK_ROOT / "results-local.json"
 
+MONTH_A, MONTH_B = "2025-11", "2025-12"
+RESULT_COLUMNS = {"region", "sum_delta", "avg_delta", "n"}
 MAX_FILES_PER_MONTH = 8
 # Empirically measured on the reference machine (2M-row committed dataset,
-# local[*], MinIO in the same compose stack): naive ~1.1s, tuned ~0.4-0.5s
+# local[*], S3 endpoint in the same Compose stack): naive ~1.1s, tuned ~0.4-0.5s
 # via the noop sink, consistently a >2x gap across repeated runs. This
 # margin (require tuned at most 90% of naive) is generous slack under
 # that observed ratio -- see README/NOTES for the honesty caveat about
@@ -77,19 +82,72 @@ def _cp_fail(cp, reason):
     sys.exit(1)
 
 
-def _expected_rows_by_region(gt):
-    import csv
-
-    source_region = {}
-    with open(REFERENCE_DIR / "sources.csv", newline="", encoding="utf-8") as f:
-        for row in csv.DictReader(f):
-            source_region[row["source_id"]] = row["region"]
-
+def _expected_rows_by_region(gt, source_labels):
     expected = {}
     for source_id, count in gt["rows_by_source"].items():
-        region = source_region[source_id]
-        expected[region] = expected.get(region, 0) + count
+        if count:
+            region, _ = source_labels[source_id]
+            expected[region] = expected.get(region, 0) + count
     return expected
+
+
+def _check_enrichment(lake_df, labels_by_id, id_column, *fields):
+    for row in lake_df.select(id_column, *fields).distinct().take(len(labels_by_id) + 1):
+        item_id = str(row[id_column])
+        expected = labels_by_id.get(item_id)
+        actual = tuple(row[field] for field in fields)
+        if expected is None or actual != expected:
+            _cp_fail("cp1", f"{id_column}={item_id} has {fields}={actual}, expected {expected}")
+
+
+def _reference_cp2(lake_df, regions):
+    from pyspark.sql import functions as F
+
+    monthly = lake_df.where(
+        (F.col("http_status") == 200) & F.col("month").isin(MONTH_A, MONTH_B)
+    ).groupBy("product_id", "source_id").agg(
+        F.avg(F.when(F.col("month") == MONTH_A, F.col("price"))).alias("previous"),
+        F.avg(F.when(F.col("month") == MONTH_B, F.col("price"))).alias("current"),
+    )
+    lookup = F.create_map(*[
+        F.lit(value)
+        for source_id, (region,) in regions.items()
+        for value in (source_id, region)
+    ])
+    deltas = (
+        monthly.select(
+            F.element_at(lookup, F.col("source_id").cast("string")).alias("region"),
+            (F.col("current") - F.col("previous")).alias("delta"),
+        )
+        .where(F.col("delta").isNotNull() & F.col("region").isNotNull())
+    )
+    return {
+        row["region"]: (row["sum_delta"], row["avg_delta"], row["n"])
+        for row in deltas.groupBy("region").agg(
+            F.sum("delta").alias("sum_delta"),
+            F.avg("delta").alias("avg_delta"),
+            F.count("delta").alias("n"),
+        ).collect()
+    }
+
+
+def _check_cp2_rows(name, rows, expected):
+    actual = {}
+    for row in rows:
+        region = row["region"]
+        if region in actual:
+            _cp_fail("cp2", f"{name} returned duplicate rows for region {region!r}")
+        actual[region] = row
+    if actual.keys() != expected.keys():
+        missing = expected.keys() - actual.keys()
+        extra = actual.keys() - expected.keys()
+        _cp_fail("cp2", f"{name} region mismatch: missing {list(missing)}, unexpected {list(extra)}")
+    for region, (expected_sum, expected_avg, expected_n) in expected.items():
+        row = actual[region]
+        if row["n"] != expected_n:
+            _cp_fail("cp2", f"{name} region {region}: n={row['n']}, expected {expected_n}")
+        approx(row["sum_delta"], expected_sum, what=f"{name} region {region} sum_delta")
+        approx(row["avg_delta"], expected_avg, what=f"{name} region {region} avg_delta")
 
 
 def run_cp1():
@@ -117,10 +175,10 @@ def run_cp1():
             _cp_fail("cp1", "build_silver() must return {'plan': str, 'total_rows': int, 'rows_by_month': dict}")
 
         plan = report["plan"]
-        n_broadcast = plan.count("BroadcastHashJoin")
-        if n_broadcast < 2:
-            _cp_fail("cp1", f"returned plan shows {n_broadcast} BroadcastHashJoin occurrence(s), expected at least 2")
-        if plan_has(plan, "SortMergeJoin"):
+        n_broadcast = count_plan_nodes(plan, "BroadcastHashJoin")
+        if n_broadcast != 2:
+            _cp_fail("cp1", f"returned plan shows {n_broadcast} BroadcastHashJoin nodes, expected 2")
+        if count_plan_nodes(plan, "SortMergeJoin"):
             _cp_fail("cp1", "returned plan contains a SortMergeJoin -- expected both reference joins to broadcast")
 
         # --- independent read-back of the lake ---
@@ -131,9 +189,10 @@ def run_cp1():
 
         if "month" not in lake_df.columns:
             _cp_fail("cp1", f"lake at {SILVER_DEST} has no 'month' column")
-        for col in ("region", "vertical", "tier"):
-            if col not in lake_df.columns:
-                _cp_fail("cp1", f"lake at {SILVER_DEST} is missing enrichment column '{col}'")
+        required_columns = {"source_id", "category_id", "region", "vertical", "tier"}
+        missing_columns = required_columns - set(lake_df.columns)
+        if missing_columns:
+            _cp_fail("cp1", f"lake at {SILVER_DEST} is missing columns {sorted(missing_columns)}")
 
         counts = {
             row["month"]: row["cnt"]
@@ -155,8 +214,15 @@ def run_cp1():
         if total != gt["distinct_rows"]:
             _cp_fail("cp1", f"total rows in lake = {total}, expected ground-truth distinct_rows = {gt['distinct_rows']}")
 
-        # --- region counts, derived independently, no Spark involved ---
-        expected_region = _expected_rows_by_region(gt)
+        if report["total_rows"] != total or report["rows_by_month"] != counts:
+            _cp_fail("cp1", "returned totals and per-month counts must agree with the written lake")
+
+        source_labels = read_reference(REFERENCE_DIR / "sources.csv", "source_id", "region", "tier")
+        category_labels = read_reference(REFERENCE_DIR / "categories.csv", "category_id", "vertical")
+        _check_enrichment(lake_df, source_labels, "source_id", "region", "tier")
+        _check_enrichment(lake_df, category_labels, "category_id", "vertical")
+
+        expected_region = _expected_rows_by_region(gt, source_labels)
         actual_region = {
             row["region"]: row["cnt"]
             for row in lake_df.groupBy("region").agg(F.count(F.lit(1)).alias("cnt")).collect()
@@ -184,7 +250,7 @@ def run_cp1():
 
         print(
             f"PASSED [cp1]: {total} rows across {len(counts)} months, "
-            f"{n_broadcast} BroadcastHashJoin occurrence(s), rows_by_region matches"
+            f"{n_broadcast} BroadcastHashJoin nodes, enrichment and regional counts match"
         )
     finally:
         spark.stop()
@@ -206,7 +272,8 @@ def run_cp2():
 
     try:
         try:
-            spark.read.parquet(SILVER_DEST).take(1)
+            lake_df = spark.read.parquet(SILVER_DEST)
+            lake_df.take(1)
         except (AnalysisException, Exception) as e:
             msg = str(e)
             if "Path does not exist" in msg or "does not exist" in msg or "NoSuchBucket" in msg or "404" in msg:
@@ -217,49 +284,35 @@ def run_cp2():
             naive_df = mod.run_naive(spark, SILVER_DEST)
         except NotImplementedError:
             _cp_fail("cp2", "run_naive scaffold not implemented yet (NotImplementedError)")
-        for col in ("region", "sum_delta", "avg_delta", "n"):
-            if col not in naive_df.columns:
-                _cp_fail("cp2", f"run_naive() result is missing column '{col}'")
-        from harness.common import get_plan
-        plan_naive = get_plan(naive_df, "formatted")
-        rows_naive = {r["region"]: (r["sum_delta"], r["avg_delta"], r["n"]) for r in naive_df.collect()}
+        if set(naive_df.columns) != RESULT_COLUMNS or len(naive_df.columns) != len(RESULT_COLUMNS):
+            _cp_fail("cp2", f"run_naive() result must have these columns: {sorted(RESULT_COLUMNS)}")
+        plan_naive = get_plan(naive_df)
+        rows_naive = naive_df.collect()
 
         try:
             tuned_df = mod.run_tuned(spark, SILVER_DEST)
         except NotImplementedError:
             _cp_fail("cp2", "run_tuned scaffold not implemented yet (NotImplementedError)")
-        for col in ("region", "sum_delta", "avg_delta", "n"):
-            if col not in tuned_df.columns:
-                _cp_fail("cp2", f"run_tuned() result is missing column '{col}'")
-        plan_tuned_before = get_plan(tuned_df, "formatted")
-        rows_tuned = {r["region"]: (r["sum_delta"], r["avg_delta"], r["n"]) for r in tuned_df.collect()}
-        plan_tuned_after = get_plan(tuned_df, "formatted")
+        if set(tuned_df.columns) != RESULT_COLUMNS or len(tuned_df.columns) != len(RESULT_COLUMNS):
+            _cp_fail("cp2", f"run_tuned() result must have these columns: {sorted(RESULT_COLUMNS)}")
+        rows_tuned = tuned_df.collect()
+        plan_tuned_after = get_plan(tuned_df)
 
-        # --- identical results ---
-        if set(rows_naive) != set(rows_tuned):
-            _cp_fail("cp2", f"naive and tuned cover different regions: {sorted(rows_naive)} vs {sorted(rows_tuned)}")
-        for region in rows_naive:
-            sd_n, ad_n, n_n = rows_naive[region]
-            sd_t, ad_t, n_t = rows_tuned[region]
-            if n_n != n_t:
-                _cp_fail("cp2", f"region {region}: n differs between naive ({n_n}) and tuned ({n_t})")
-            approx(sd_t, sd_n, rel_tol=1e-6, what=f"region {region} sum_delta (tuned vs naive)")
-            approx(ad_t, ad_n, rel_tol=1e-6, what=f"region {region} avg_delta (tuned vs naive)")
+        regions = read_reference(REFERENCE_DIR / "sources.csv", "source_id", "region")
+        expected = _reference_cp2(lake_df, regions)
+        _check_cp2_rows("run_naive", rows_naive, expected)
+        _check_cp2_rows("run_tuned", rows_tuned, expected)
 
-        # --- structural plan gate ---
-        if not plan_has(plan_naive, "SortMergeJoin"):
-            _cp_fail("cp2", "run_naive's plan has no SortMergeJoin -- expected the monthly-aggregate join to sort-merge under default settings")
+        if not count_plan_nodes(plan_naive, "SortMergeJoin") or count_plan_nodes(plan_naive, "BroadcastHashJoin"):
+            _cp_fail("cp2", "run_naive's plan must use SortMergeJoin without BroadcastHashJoin")
 
-        if "== Final Plan ==" in plan_tuned_after:
-            final_section = plan_tuned_after.split("== Final Plan ==", 1)[1]
-            if "== Initial Plan ==" in final_section:
-                final_section = final_section.split("== Initial Plan ==", 1)[0]
-        else:
-            final_section = plan_tuned_after
-        if not plan_has(final_section, "BroadcastHashJoin"):
-            _cp_fail("cp2", "run_tuned's adopted plan has no BroadcastHashJoin -- expected the monthly-aggregate join to broadcast once tuned")
-        if plan_has(final_section, "SortMergeJoin"):
-            _cp_fail("cp2", "run_tuned's adopted plan still contains a SortMergeJoin -- expected it fully replaced by a broadcast join")
+        final_section = adaptive_final_plan(plan_tuned_after)
+        if final_section is None:
+            _cp_fail("cp2", "run_tuned's executed plan is missing the AQE Final Plan section")
+        if count_plan_nodes(final_section, "BroadcastHashJoin") != 2:
+            _cp_fail("cp2", "run_tuned's final plan must broadcast the monthly join and the source dimension")
+        if count_plan_nodes(final_section, "SortMergeJoin"):
+            _cp_fail("cp2", "run_tuned's final plan still contains a SortMergeJoin")
 
         # --- timing, informational-but-gated per results-local.json ---
         results = load_results(RESULTS_PATH, what="results-local.json (run tests/bench.py first)")
@@ -267,6 +320,8 @@ def run_cp2():
             if key not in results:
                 _cp_fail("cp2", f"results-local.json missing '{key}' -- run tests/bench.py, don't hand-edit this file")
         naive_s, tuned_s = results["naive_seconds"], results["tuned_seconds"]
+        if any(not math.isfinite(seconds) or seconds <= 0 for seconds in (naive_s, tuned_s)):
+            _cp_fail("cp2", "benchmark times must be finite and positive; rerun tests/bench.py")
         if tuned_s > naive_s * MAX_TUNED_OVER_NAIVE_RATIO:
             _cp_fail(
                 "cp2",
@@ -275,7 +330,7 @@ def run_cp2():
             )
 
         print(
-            f"PASSED [cp2]: results match across {len(rows_naive)} region(s); naive plan has SortMergeJoin, "
+            f"PASSED [cp2]: both results match the reference for {len(expected)} region(s); naive plan has SortMergeJoin, "
             f"tuned's final plan has BroadcastHashJoin only; tuned {tuned_s:.2f}s vs naive {naive_s:.2f}s"
         )
     finally:

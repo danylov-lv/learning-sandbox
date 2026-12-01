@@ -20,6 +20,7 @@ Run from this task's directory:
 """
 
 import os
+import re
 
 # clickhouse-connect converts naive Python datetimes using the CLIENT
 # machine's detected local timezone (not the server's, which is UTC here).
@@ -40,9 +41,13 @@ from harness.common import (  # noqa: E402
     ch_client,
     ch_command,
     ch_query,
+    ch_sorting_columns,
+    ch_table_metadata,
     guarded,
+    matches_count,
     not_passed,
     passed,
+    within_tolerance,
 )
 from generate import build_duplicate_batch  # noqa: E402
 from src.dedup import (  # noqa: E402
@@ -84,14 +89,22 @@ def main():
         _drop_leftovers(client)
 
         create_table(client)
+        metadata = ch_table_metadata(client, TABLE)
+        engine = metadata["engine_full"].replace("`", "")
+        if metadata["engine"] != "ReplacingMergeTree" or not re.match(
+            r"ReplacingMergeTree\s*\(\s*version\s*\)", engine
+        ):
+            not_passed(f"{TABLE} must use ReplacingMergeTree(version)")
+        if ch_sorting_columns(metadata) != ("product_id", "seller_id", "scraped_at"):
+            not_passed(f"{TABLE} must be ordered by (product_id, seller_id, scraped_at)")
         insert_batch(client, rows)
 
         # 1. Raw row count -- nothing dropped or collapsed at insert time.
         raw_rows = ch_query(count_before_merge(), client=client)
         if not raw_rows or raw_rows[0][0] is None:
             not_passed("count_before_merge() returned no result")
-        raw_count = int(raw_rows[0][0])
-        if raw_count != len(rows):
+        raw_count = raw_rows[0][0]
+        if not matches_count(raw_count, len(rows)):
             not_passed(
                 f"count_before_merge() returned {raw_count}, expected {len(rows)} "
                 "(every inserted row, duplicates included)"
@@ -101,8 +114,8 @@ def main():
         dedup_rows = ch_query(count_after_dedup(), client=client)
         if not dedup_rows or dedup_rows[0][0] is None:
             not_passed("count_after_dedup() returned no result")
-        dedup_count = int(dedup_rows[0][0])
-        if dedup_count != len(expected):
+        dedup_count = dedup_rows[0][0]
+        if not matches_count(dedup_count, len(expected)):
             not_passed(
                 f"count_after_dedup() returned {dedup_count}, expected "
                 f"{len(expected)} distinct natural keys"
@@ -132,17 +145,17 @@ def main():
                 not_passed(f"deduped_state_query() returned an unexpected key {key}")
             seen.add(key)
 
-            if int(version) != exp["version"]:
+            if not matches_count(version, exp["version"]):
                 not_passed(
                     f"key {key}: version={version}, expected {exp['version']} "
                     "(the highest-version survivor) -- read is not merge-independent"
                 )
-            if abs(float(price) - exp["price"]) > PRICE_TOL:
+            if not within_tolerance(price, exp["price"], PRICE_TOL):
                 not_passed(
                     f"key {key}: price={price}, expected {exp['price']} "
                     "(the survivor's price)"
                 )
-            if int(bool(in_stock)) != int(exp["in_stock"]):
+            if in_stock != exp["in_stock"]:
                 not_passed(
                     f"key {key}: in_stock={in_stock}, expected {int(exp['in_stock'])} "
                     "(the survivor's in_stock)"

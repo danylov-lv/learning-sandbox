@@ -87,8 +87,10 @@ timing is even considered.
 light scale used for local verification (hundreds of thousands of rows),
 per-query connection and HTTP overhead can dominate the actual aggregation
 work, so ClickHouse does not reliably beat Postgres on wall clock at that
-size -- the validator does not assert a winner. The interesting comparison
-is qualitative (look at `EXPLAIN` / the query plan on each side -- see
+size -- the validator does not assert a winner. PostgreSQL averages a
+`NUMERIC(12, 2)` column and ClickHouse averages a `Float64` column, so
+the ratio includes differences in arithmetic as well as storage and
+execution. The interesting comparison is qualitative (look at `EXPLAIN` / the query plan on each side -- see
 "Topics" below) and becomes a real wall-clock story once you're at tens of
 millions of rows. Per repo convention, any timing assertion is always
 *relative* to a same-machine baseline, never an absolute threshold.

@@ -9,8 +9,8 @@ You know Spark from the previous module. The new part is operational: running a 
 ## What's given
 
 - `src/t07_spark_lake.py` — DAG skeleton. Copy it into the module's `dags/` directory and fill in the TODOs.
-- `dags/smoke_env.py` (module level) — a known-good SparkSession-against-MinIO configuration for this exact image: endpoint, credentials, path-style access. Start from it; do not rediscover s3a config by trial and error.
-- The raw dumps `data/raw/dt=2025-06-01..14/` mounted at `/opt/sandbox/data` inside the containers, and the `lake-06` bucket in MinIO (host port 9601, console 9602).
+- `dags/smoke_env.py` (module level) — a known-good SparkSession for SeaweedFS configuration for this exact image: endpoint, credentials, path-style access. Start from it; do not rediscover s3a config by trial and error.
+- The raw dumps `data/raw/dt=2025-06-01..14/` mounted at `/opt/sandbox/data` inside the containers, and the `lake-06` bucket in SeaweedFS (`s3:9000` in Compose, host port `9601`).
 - `tests/validate.py` — the validator.
 - `NOTES.md` — contains a required section you must write (see below).
 
@@ -51,9 +51,9 @@ From this task directory, with the compose stack up:
 
 prints `PASSED`. The validator:
 
-- reads MinIO from the host and checks, for each of the three days, that the partition `silver/prices/dt=<day>/` exists and its row count equals `parseable_records - duplicate_lines` from ground truth (the identity for "parseable, exact-duplicates removed" — equivalently `valid_records + invalid_records.total`);
-- checks no column with "corrupt" in its name survived into any partition's schema;
-- reruns 2025-06-01 itself via `airflow dags test` and checks the partition row count is unchanged (overwrite, not append);
+- reads SeaweedFS from the host and checks, for each of the three days, that the partition `silver/prices/dt=<day>/` exists and its row count equals `parseable_records - duplicate_lines` from ground truth (the identity for "parseable, exact-duplicates removed" — equivalently `valid_records + invalid_records.total`);
+- compares the staged Parquet contents with the distinct parseable source records and checks that the corrupt-record column is absent;
+- adds a temporary stale Parquet object to the June 1 partition, reruns the DAG for that date, and checks that the expected contents are restored and the neighboring partitions are unchanged;
 - checks the `## Operator comparison` section of `NOTES.md` mentions all four execution options and contains at least three paragraphs of at least 300 characters each.
 
 ## Estimated evenings

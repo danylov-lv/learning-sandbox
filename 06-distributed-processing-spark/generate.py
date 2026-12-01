@@ -209,6 +209,7 @@ class GroundTruth:
         self.exact_dupe_count = 0
         self.malformed_line_count = 0
         self.rows_by_source = {str(s + 1): 0 for s in range(N_SOURCES)}
+        self.rows_by_category = {str(c + 1): 0 for c in range(N_CATEGORIES)}
         self.rows_by_month = {k: 0 for k in MONTH_KEYS}
         self.price_sum_by_month = {k: 0.0 for k in MONTH_KEYS}
         self.probe_rows = 0
@@ -216,11 +217,13 @@ class GroundTruth:
         # top-N-per-source, by price, over deduped status==200 rows
         self._top = {s + 1: [] for s in range(N_SOURCES)}
 
-    def update_dedup(self, product_id, source_id, month_idx, ts, price, ok_mask):
-        n = len(product_id)
+    def update_dedup(self, product_id, source_id, category_idx, month_idx, ts, price, ok_mask):
         sc = np.bincount(source_id, minlength=N_SOURCES + 1)
         for s in range(N_SOURCES):
             self.rows_by_source[str(s + 1)] += int(sc[s + 1])
+        cc = np.bincount(category_idx, minlength=N_CATEGORIES)
+        for c, count in enumerate(cc):
+            self.rows_by_category[str(c + 1)] += int(count)
         mc = np.bincount(month_idx, minlength=len(MONTHS))
         ps = np.bincount(month_idx[ok_mask], weights=price[ok_mask], minlength=len(MONTHS))
         for i, k in enumerate(MONTH_KEYS):
@@ -257,6 +260,7 @@ class GroundTruth:
             "distinct_rows": self.total_rows_raw - self.exact_dupe_count,
             "malformed_line_count": self.malformed_line_count,
             "rows_by_source": self.rows_by_source,
+            "rows_by_category": self.rows_by_category,
             "rows_by_month": self.rows_by_month,
             "price_sum_by_month": {k: round(v, 2) for k, v in self.price_sum_by_month.items()},
             "filter_probe": {
@@ -423,7 +427,7 @@ def generate(target_bytes, target_rows):
         gt.total_rows_raw += n + n_dupe
         rows_in_file += n + n_dupe + n_malformed
 
-        gt.update_dedup(product_id, source_id, month_idx, ts, price, ok_mask)
+        gt.update_dedup(product_id, source_id, cat_idx[product_id - 1], month_idx, ts, price, ok_mask)
 
         if rows_in_file >= ROWS_PER_FILE:
             open_next()

@@ -15,14 +15,13 @@ cd 05-storage-and-formats
 uv sync
 ```
 
-### Start MinIO for tasks 05 and 06
+### Start object storage for tasks 05 and 06
 
 ```bash
-docker compose up -d --wait --build
-docker compose run --rm minio-init
+docker compose up -d --wait s3
 ```
 
-The first command builds MinIO and its CLI from pinned upstream releases. The second creates the `price-lake` bucket and is safe to rerun. The API and console are available locally on ports 9301 and 9302. The console at http://localhost:9302 uses `sandbox` / `sandbox123`. Override the host ports with `SANDBOX_04_MINIO_PORT` and `SANDBOX_04_MINIO_CONSOLE_PORT`, respectively.
+SeaweedFS creates the `price-lake` bucket on startup. The S3 endpoint is `http://localhost:9301`, with access key `sandbox` and secret key `sandbox123`. Set `SANDBOX_04_S3_PORT` to override the host port.
 
 ## Generate the dataset
 
@@ -61,7 +60,7 @@ Everything under `data/` is gitignored and disposable. Regenerating is always sa
 | 07 | duckdb-taste — a query engine over your Parquet lake | 1 |
 | 08 | capstone-lake-layout — design and build the 5-year, 10x-volume layout | 2-3 |
 
-Tasks 01-04 build on each other's outputs (raw → parquet → sized row groups → partitioned lake). Task 05 needs MinIO up. Task 06 uses MinIO too. Task 07 reads task 04's partitioned lake. The capstone reuses everything.
+Tasks 01-04 build on each other's outputs (raw → parquet → sized row groups → partitioned lake). Tasks 05 and 06 use the module's S3-compatible object store. Task 07 reads task 04's partitioned lake. The capstone reuses everything.
 
 ## Teardown
 

@@ -28,7 +28,7 @@ from harness.common import (  # noqa: E402
     guarded,
     load_ground_truth,
     load_results,
-    minio_endpoint,
+    s3_endpoint,
     passed,
 )
 
@@ -42,7 +42,7 @@ FILE_COUNT_RATIO = 20
 def s3_client():
     return boto3.client(
         "s3",
-        endpoint_url=minio_endpoint(),
+        endpoint_url=s3_endpoint(),
         aws_access_key_id=S3_ACCESS_KEY,
         aws_secret_access_key=S3_SECRET_KEY,
         region_name="us-east-1",
@@ -105,7 +105,7 @@ def main():
         fail(f"bucket lake/ has {lake_object_count} objects, local data/lake has {local_lake_files} parquet files")
 
     # --- s3 lake dataset: row count and probe query ---
-    host = minio_endpoint().split("://", 1)[1]
+    host = s3_endpoint().split("://", 1)[1]
     fs = pafs.S3FileSystem(
         endpoint_override=host,
         scheme="http",
@@ -155,7 +155,7 @@ def main():
             if key not in results["prefixes"][name]:
                 fail(f"results-local.json prefixes['{name}'] missing '{key}' — rerun tests/bench.py")
         if results["prefixes"][name]["object_count"] != expected_count:
-            fail(f"results-local.json object count for {name}/ differs from MinIO — rerun tests/bench.py")
+            fail(f"results-local.json object count for {name}/ differs from the S3 listing — rerun tests/bench.py")
 
     lake_pages = results["prefixes"]["lake"]["list_pages"]
     trap_pages = results["prefixes"]["lake-trap"]["list_pages"]

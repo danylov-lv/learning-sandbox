@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import re
 import sys
+from difflib import SequenceMatcher
 from pathlib import Path
 
 TASK_ROOT = Path(__file__).resolve().parents[1]
@@ -43,8 +44,21 @@ REQUIRED_SECTIONS = [
 ]
 
 
-def _normalize(text: str) -> str:
-    return re.sub(r"\s+", " ", text).strip()
+def _sections(text):
+    text = re.sub(r"<!--.*?-->", "", text, flags=re.S)
+    parts = re.split(r"^##[ \t]+(.+?)[ \t]*$", text, flags=re.M)
+    return dict(zip(parts[1::2], parts[2::2]))
+
+
+def _new_text(prompt, body):
+    words = body.split()
+    match = SequenceMatcher(None, prompt.split(), words, autojunk=False)
+    return " ".join(
+        word
+        for kind, _, _, start, end in match.get_opcodes()
+        if kind in {"insert", "replace"}
+        for word in words[start:end]
+    )
 
 
 def check_design_doc():
@@ -56,14 +70,19 @@ def check_design_doc():
             "root and fill it in"
         )
 
-    design_text = DESIGN_PATH.read_text(encoding="utf-8")
-    template_text = TEMPLATE_PATH.read_text(encoding="utf-8")
+    design = _sections(DESIGN_PATH.read_text(encoding="utf-8"))
+    template = _sections(TEMPLATE_PATH.read_text(encoding="utf-8"))
 
-    missing = [s for s in REQUIRED_SECTIONS if s not in design_text]
+    missing = [section for section in REQUIRED_SECTIONS if section not in design]
     if missing:
         not_passed(f"DESIGN.md is missing required section(s): {missing}")
 
-    extra_chars = len(_normalize(design_text)) - len(_normalize(template_text))
+    contributions = {section: _new_text(template[section], design[section]) for section in REQUIRED_SECTIONS}
+    empty = [section for section, content in contributions.items() if not re.search(r"\w", content)]
+    if empty:
+        not_passed(f"DESIGN.md has unfilled section(s): {empty}")
+
+    extra_chars = sum(len(content) for content in contributions.values())
     if extra_chars < MIN_EXTRA_CHARS:
         not_passed(
             f"DESIGN.md has only ~{extra_chars} characters beyond the template "

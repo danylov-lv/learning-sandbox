@@ -15,6 +15,7 @@ Run from this task's directory:
 import os
 import subprocess
 import sys
+from collections import Counter
 from pathlib import Path
 
 TASK_ROOT = Path(__file__).resolve().parents[1]
@@ -22,6 +23,7 @@ MODULE_ROOT = TASK_ROOT.parent
 sys.path.insert(0, str(MODULE_ROOT))
 
 from harness.common import (  # noqa: E402
+    committed_offsets,
     create_topic,
     guarded,
     iter_events,
@@ -36,6 +38,7 @@ from harness.common import (  # noqa: E402
 os.environ.setdefault("PGCONNECT_TIMEOUT", "5")
 
 TOPIC = "s07.t02.price-updates"
+GROUP_ID = "t02-consumer"
 N = 30000
 CRASH_AFTER = 8000
 CONSUMER_SCRIPT = TASK_ROOT / "src" / "consumer.py"
@@ -51,10 +54,9 @@ def _reset_seen_table(conn):
     conn.commit()
 
 
-def _seen_stats(conn):
-    with conn.cursor() as cur:
-        cur.execute("SELECT count(*), count(DISTINCT seq) FROM ops.t02_seen")
-        return cur.fetchone()
+def _seen_counts():
+    with pg_connect() as conn:
+        return Counter(dict(conn.execute("SELECT seq, count(*) FROM ops.t02_seen GROUP BY seq")))
 
 
 def _run_consumer(env_overrides, timeout):
@@ -98,6 +100,7 @@ def main():
     if len(subset) != N:
         not_passed(f"corpus has only {len(subset)} events before seq {N} -- regenerate data first")
 
+    expected = {event["seq"] for event in subset}
     produced = produce_events(TOPIC, subset, key_field="product_id")
     if produced != N:
         not_passed(f"produced {produced} events to {TOPIC}, expected {N}")
@@ -110,12 +113,21 @@ def main():
             f"crash run did not exit within {CRASH_RUN_TIMEOUT}s -- the S07_CRASH_AFTER hook "
             "should hard-exit almost immediately once it reaches the count"
         )
-    if crash_result.returncode == 0:
-        tail = (crash_result.stdout or "")[-1000:] + (crash_result.stderr or "")[-1000:]
-        not_passed(
-            "crash run (S07_CRASH_AFTER set) exited 0 -- expected a nonzero exit from the "
-            f"injected os._exit(1) crash hook; is the consumer calling _maybe_crash? output tail:\n{tail}"
-        )
+    marker = f"[crash-hook] hard-exiting after {CRASH_AFTER} messages"
+    if crash_result.returncode != 1 or marker not in crash_result.stderr.splitlines():
+        detail = (crash_result.stderr or crash_result.stdout).strip().splitlines()
+        not_passed(f"the injected crash hook did not fire: {detail[-1] if detail else 'no output'}")
+    before_restart = _seen_counts()
+    if (
+        len(before_restart) != CRASH_AFTER
+        or before_restart.total() != CRASH_AFTER
+        or before_restart.keys() - expected
+    ):
+        not_passed(f"expected {CRASH_AFTER} distinct produced events recorded before the crash")
+    committed = committed_offsets(GROUP_ID, TOPIC)
+    committed_count = sum(max(0, offset) for offset in committed.values())
+    if not 0 < committed_count < CRASH_AFTER:
+        not_passed(f"expected some progress committed with work still uncommitted, got {committed_count}")
 
     # --- resume run: no crash env, must catch up and exit 0.
     full_result = _run_consumer({}, FULL_RUN_TIMEOUT)
@@ -125,35 +137,16 @@ def main():
         tail = (full_result.stdout or "")[-1500:] + (full_result.stderr or "")[-1500:]
         not_passed(f"resume run exited {full_result.returncode} -- output tail:\n{tail}")
 
-    conn = pg_connect()
-    try:
-        try:
-            total, distinct = _seen_stats(conn)
-        except Exception as e:
-            not_passed(f"could not read ops.t02_seen after the runs: {e}")
-    finally:
-        conn.close()
+    seen = _seen_counts()
+    missing = expected - seen.keys()
+    extra = seen.keys() - expected
+    if missing or extra:
+        not_passed(f"recorded seq set differs: missing {sorted(missing)[:5]}, unexpected {sorted(extra)[:5]}")
+    duplicates = seen.total() - len(seen)
+    if duplicates == 0:
+        not_passed("no event was redelivered after the crash between its durable write and offset commit")
 
-    if total == 0:
-        not_passed("ops.t02_seen is empty after both runs -- consumer never recorded any events")
-
-    if distinct < N:
-        missing = N - distinct
-        not_passed(
-            f"{missing} messages lost across the crash (distinct seq recorded={distinct}, "
-            f"expected {N}) -- committing BEFORE the write is at-most-once and loses messages "
-            "on a crash between commit and write; commit must happen AFTER record_seen"
-        )
-    if distinct > N:
-        not_passed(
-            f"distinct seq recorded ({distinct}) exceeds the produced set ({N}) -- unexpected "
-            "extra data in ops.t02_seen; was it truncated before this run?"
-        )
-
-    passed(
-        f"zero message loss across the injected crash: {distinct}/{N} distinct seq recorded "
-        f"({total} total rows, {total - distinct} redelivered duplicates from at-least-once)"
-    )
+    passed(f"all {len(seen)} produced seq values recorded, with {duplicates} redelivery row(s)")
 
 
 if __name__ == "__main__":

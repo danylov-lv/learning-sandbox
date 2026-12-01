@@ -66,8 +66,9 @@ from harness.common import (  # noqa: E402
     not_passed,
     pg_connect,
     read_alerts,
+    s3_client,
 )
-from validate_cp1 import _s3_client, verify_days  # noqa: E402
+from validate_cp1 import CAPSTONE_DAG_ID, verify_days  # noqa: E402
 
 MIDSTATE_MANIFEST = TASK_ROOT / "tests" / "midstate-manifest-local.json"
 DRIFT_MANIFEST = TASK_ROOT / "tests" / "drift-manifest-local.json"
@@ -90,7 +91,7 @@ def check_midstate():
     drill_time = datetime.fromisoformat(manifest["generated_at"])
 
     conn = pg_connect()
-    s3 = _s3_client()
+    s3 = s3_client()
 
     failures = verify_days(gt, conn, s3, days)
 
@@ -113,8 +114,8 @@ def check_midstate():
                 )
 
             cur.execute(
-                "SELECT count(*) FROM ops.load_audit WHERE dt = %s AND finished_at > %s",
-                (dt, drill_time),
+                "SELECT count(*) FROM ops.load_audit WHERE dag_id = %s AND dt = %s AND finished_at > %s",
+                (CAPSTONE_DAG_ID, dt, drill_time),
             )
             new_audit_rows = cur.fetchone()[0]
 
@@ -140,7 +141,7 @@ def check_drift():
     original_days = gt["days"]
 
     conn = pg_connect()
-    s3 = _s3_client()
+    s3 = s3_client()
 
     failures = []
 
@@ -176,7 +177,7 @@ def check_drift():
         failures.append(f"no type='contract_drift' alert mentioning {DRIFT_DT} found in data/alerts/alerts.ndjson")
 
     conn2 = pg_connect()
-    s3_2 = _s3_client()
+    s3_2 = s3_client()
     downstream_failures = verify_days(gt, conn2, s3_2, original_days)
     conn2.close()
     if downstream_failures:

@@ -1,24 +1,9 @@
 """CP2 validator for 08-capstone-converge: chaos consistency.
 
-Same clean-slate setup as CP1, then puts the pipeline through:
-
-  (a) An injected mid-stream crash during initial snapshot consumption
-      (S08_CRASH_AFTER=9000) -- nonzero exit expected and tolerated.
-  (b) A mid-stream additive schema change on the SOURCE:
-      ALTER TABLE shop.offers ADD COLUMN discount_pct NUMERIC(5,2),
-      with the connector still running.
-  (c) A deterministic burst that sets discount_pct on a batch of existing
-      offers and inserts a few new ones with discount_pct populated, plus
-      a second deterministic insert/update/delete burst via build_workload.
-  (d) A second injected crash (S08_CRASH_AFTER=20000) while catching up
-      with that burst -- nonzero exit expected and tolerated.
-  (e) One src/monitor.py run, checked for a lag snapshot row.
-  (f) A final clean pipeline.py run to guarantee full completion.
-
-Then asserts the SAME convergence invariants CP1 does (via
-validate_cp1.check_converged / count_non_tombstone_events), this time
-including discount_pct, and that applied_changes was not double-counted
-across the two crashes.
+Exercises recovery from a crash during snapshot consumption and a second
+crash during streaming. Adds a column while the connector is running,
+resumes the connector after writes made during a stop, verifies a lag
+snapshot, and checks convergence and applied changes after a final run.
 
 Run from this task's directory:
 
@@ -37,31 +22,43 @@ MODULE_ROOT = TASK_ROOT.parent
 sys.path.insert(0, str(MODULE_ROOT))
 sys.path.insert(0, str(TASK_ROOT / "tests"))
 
-from harness.common import guarded, mart_connect, not_passed, passed, source_connect  # noqa: E402
+from harness.common import (  # noqa: E402
+    committed_offsets,
+    end_offsets,
+    guarded,
+    load_ground_truth,
+    mart_connect,
+    not_passed,
+    passed,
+    resume_connector,
+    slot_lsn_positions,
+    source_connect,
+    stop_connector,
+    verify_injected_crash,
+    wait_for_topic_total,
+    wal_lag_bounds,
+)
 from generate import build_workload  # noqa: E402
 from validate_cp1 import (  # noqa: E402
+    CONNECTOR_NAME,
     PIPELINE_SCRIPT,
+    SLOT_NAME,
+    TOPIC,
     apply_workload,
     check_converged,
+    checkpoint,
     count_non_tombstone_events,
-    drop_result_tables,
-    ensure_source_seeded,
     fetch_applied_changes,
-    full_cleanup,
     register_cap_connector,
-    restore_source_schema,
     run_pipeline,
-    teardown_connector,
 )
 
 MONITOR_SCRIPT = TASK_ROOT / "src" / "monitor.py"
+GROUP_ID = "cap-materializer"
+ALERT_CONSUMER_LAG_THRESHOLD = 5000
+ALERT_SLOT_LAG_BYTES_THRESHOLD = 5_000_000
 
 CRASH_1_AFTER = 9000
-# Second crash fires while catching up on the burst in a resumed run whose
-# per-run processed-counter restarts at 0. After crash 1 commits ~9000
-# offsets, only ~13k messages remain for run 2, so this threshold must sit
-# comfortably below that (same reasoning as task 06's CRASH_AFTER_2=10000).
-CRASH_2_AFTER = 10000
 CRASH_RUN_TIMEOUT = 300
 BURST_RUN_TIMEOUT = 600
 FINAL_RUN_TIMEOUT = 600
@@ -69,6 +66,7 @@ MONITOR_TIMEOUT = 60
 
 DISCOUNT_OFFER_IDS = list(range(1, 41))  # deterministic: offers 1..40
 DISCOUNT_INSERT_BASE = 2_000_000
+DISCOUNT_INSERT_COUNT = 5
 
 WORKLOAD_SEED = 102
 WORKLOAD_N_INSERT = 600
@@ -105,7 +103,7 @@ def apply_discount_burst():
                 "UPDATE shop.offers SET discount_pct = %s, updated_at = now() WHERE offer_id = %s",
                 (pct, offer_id),
             )
-        for i in range(5):
+        for i in range(DISCOUNT_INSERT_COUNT):
             offer_id = DISCOUNT_INSERT_BASE + i
             pct = round((i + 1) * 5.5, 2)
             cur.execute(
@@ -136,25 +134,105 @@ def run_monitor(timeout=MONITOR_TIMEOUT):
         return None
 
 
-def fetch_latest_snapshot_rows():
-    conn = mart_connect()
-    try:
-        cur = conn.cursor()
-        try:
-            cur.execute("SELECT MAX(snapshot_id) FROM ops.cap_lag_snapshots")
-        except Exception as e:
-            return None, f"could not query ops.cap_lag_snapshots -- did monitor.py create it? ({e})"
-        snapshot_id = cur.fetchone()[0]
-        if snapshot_id is None:
-            return None, "ops.cap_lag_snapshots has no rows after monitor.py ran"
-        cur.execute(
-            "SELECT partition, consumer_lag, slot_lag_bytes FROM ops.cap_lag_snapshots "
-            "WHERE snapshot_id = %s",
-            (snapshot_id,),
-        )
-        return cur.fetchall(), None
-    finally:
-        conn.close()
+def check_lag_snapshot():
+    high = end_offsets(TOPIC)
+    committed = committed_offsets(GROUP_ID, TOPIC)
+    before = slot_lsn_positions(SLOT_NAME, "restart_lsn")
+    result = run_monitor()
+    if result is None:
+        not_passed(f"monitor.py did not exit within {MONITOR_TIMEOUT}s")
+    if result.returncode != 0:
+        not_passed(f"monitor.py exited {result.returncode} -- {_last_line(result.stderr or result.stdout)}")
+    low_slot_lag, high_slot_lag = wal_lag_bounds(before, slot_lsn_positions(SLOT_NAME, "restart_lsn"))
+
+    with mart_connect() as conn:
+        rows = conn.execute(
+            "SELECT snapshot_id, topic, group_id, partition, high_watermark, "
+            "committed_offset, consumer_lag, slot_lag_bytes, alert "
+            "FROM ops.cap_lag_snapshots ORDER BY partition"
+        ).fetchall()
+
+    if not rows or len({row[0] for row in rows}) != 1:
+        not_passed("monitor.py must write exactly one lag snapshot")
+    if [row[3] for row in rows] != sorted(high):
+        not_passed(f"lag snapshot must contain exactly one row per partition: {sorted(high)}")
+    for _, topic, group, partition, watermark, offset, lag, slot_lag, alert in rows:
+        expected_offset = committed.get(partition, -1)
+        expected_lag = max(0, high[partition] - max(0, expected_offset))
+        if (topic, group, watermark, offset, lag) != (
+            TOPIC, GROUP_ID, high[partition], expected_offset, expected_lag
+        ):
+            not_passed(f"partition {partition}: lag snapshot does not match Kafka watermarks and committed offsets")
+        if slot_lag is None or not low_slot_lag <= slot_lag <= high_slot_lag:
+            not_passed(f"partition {partition}: slot lag {slot_lag!r} outside [{low_slot_lag}, {high_slot_lag}]")
+        expected_alert = lag > ALERT_CONSUMER_LAG_THRESHOLD or slot_lag > ALERT_SLOT_LAG_BYTES_THRESHOLD
+        if alert != expected_alert:
+            not_passed(f"partition {partition}: alert={alert}, expected {expected_alert}")
+    if len({row[7] for row in rows}) != 1:
+        not_passed("all partitions in one snapshot must report the same slot lag")
+    return len(rows)
+
+
+def run_chaos_checkpoint():
+    register_cap_connector()
+    snapshot_count = load_ground_truth()["n_offers"]
+    wait_for_topic_total(TOPIC, snapshot_count)
+
+    first = run_pipeline({"S08_CRASH_AFTER": str(CRASH_1_AFTER)}, CRASH_RUN_TIMEOUT)
+    snapshot_applied = verify_injected_crash(
+        first, CRASH_1_AFTER, TOPIC, GROUP_ID, fetch_applied_changes, phase="snapshot",
+    )
+
+    evolve_schema()
+    apply_discount_burst()
+    discount_total = snapshot_count + len(DISCOUNT_OFFER_IDS) + DISCOUNT_INSERT_COUNT
+    wait_for_topic_total(TOPIC, discount_total)
+
+    if not stop_connector(CONNECTOR_NAME):
+        not_passed(f"could not stop connector {CONNECTOR_NAME} before the second burst")
+    ops = build_workload(
+        seed=WORKLOAD_SEED,
+        n_insert=WORKLOAD_N_INSERT,
+        n_update=WORKLOAD_N_UPDATE,
+        n_delete=WORKLOAD_N_DELETE,
+    )
+    apply_workload(ops)
+    wait_for_topic_total(TOPIC, discount_total)
+    resume_connector(CONNECTOR_NAME)
+    offsets = wait_for_topic_total(
+        TOPIC, discount_total + WORKLOAD_N_INSERT + WORKLOAD_N_UPDATE + 2 * WORKLOAD_N_DELETE
+    )
+
+    partition = next(iter(offsets))
+    next_unread = max(0, committed_offsets(GROUP_ID, TOPIC).get(partition, -1))
+    crash_after = discount_total - next_unread + WORKLOAD_N_INSERT // 2
+    second = run_pipeline({"S08_CRASH_AFTER": str(crash_after)}, BURST_RUN_TIMEOUT)
+    verify_injected_crash(
+        second, crash_after, TOPIC, GROUP_ID, fetch_applied_changes,
+        previous_applied=snapshot_applied, start_offset=next_unread,
+        phase="streaming", min_offset=discount_total,
+    )
+
+    partitions = check_lag_snapshot()
+    final = run_pipeline({}, FINAL_RUN_TIMEOUT)
+    if final is None:
+        not_passed(f"final clean run did not exit within {FINAL_RUN_TIMEOUT}s")
+    if final.returncode != 0:
+        not_passed(f"final clean run exited {final.returncode} -- {_last_line(final.stderr or final.stdout)}")
+
+    problem = check_converged(include_discount=True)
+    if problem is not None:
+        not_passed(f"after crashes, schema evolution, and connector resume: {problem}")
+
+    expected_changes = count_non_tombstone_events()
+    applied_changes = fetch_applied_changes()
+    if applied_changes != expected_changes:
+        not_passed(f"mart.cap_meta.applied_changes={applied_changes}, expected {expected_changes} from topic")
+
+    return (
+        f"replica.offers converged after two injected crashes, schema evolution, and connector resume; "
+        f"{applied_changes} changes applied exactly once; lag verified for {partitions} partition(s)"
+    )
 
 
 @guarded
@@ -163,93 +241,9 @@ def main():
         not_passed(f"src/pipeline.py not found at {PIPELINE_SCRIPT}")
     if not MONITOR_SCRIPT.exists():
         not_passed(f"src/monitor.py not found at {MONITOR_SCRIPT}")
-
-    teardown_connector()
-    drop_result_tables()
-    restore_source_schema()
-    ensure_source_seeded()
-
-    register_cap_connector()
-
-    # --- (a) crash mid-snapshot. Nonzero exit expected and tolerated.
-    r_crash1 = run_pipeline({"S08_CRASH_AFTER": str(CRASH_1_AFTER)}, CRASH_RUN_TIMEOUT)
-    if r_crash1 is None:
-        not_passed(f"first crash run (S08_CRASH_AFTER={CRASH_1_AFTER}) did not exit within {CRASH_RUN_TIMEOUT}s")
-    if r_crash1.returncode == 0:
-        not_passed(
-            f"first crash run exited 0 -- expected a nonzero exit from the injected crash hook; "
-            f"is pipeline.py calling _maybe_crash? {_last_line(r_crash1.stderr or r_crash1.stdout)}"
-        )
-
-    # --- (b) mid-stream additive schema change, connector still running.
-    evolve_schema()
-
-    # --- (c) deterministic bursts, including discount_pct values.
-    apply_discount_burst()
-    ops = build_workload(
-        seed=WORKLOAD_SEED,
-        n_insert=WORKLOAD_N_INSERT,
-        n_update=WORKLOAD_N_UPDATE,
-        n_delete=WORKLOAD_N_DELETE,
-    )
-    apply_workload(ops)
-
-    # --- (d) second crash while catching up with the burst.
-    r_crash2 = run_pipeline({"S08_CRASH_AFTER": str(CRASH_2_AFTER)}, BURST_RUN_TIMEOUT)
-    if r_crash2 is None:
-        not_passed(f"second crash run (S08_CRASH_AFTER={CRASH_2_AFTER}) did not exit within {BURST_RUN_TIMEOUT}s")
-    if r_crash2.returncode == 0:
-        not_passed(
-            f"second crash run exited 0 -- expected a nonzero exit from the injected crash hook; "
-            f"{_last_line(r_crash2.stderr or r_crash2.stdout)}"
-        )
-
-    # --- (e) lag monitoring survives the chaos too.
-    r_monitor = run_monitor()
-    if r_monitor is None:
-        not_passed(f"monitor.py did not exit within {MONITOR_TIMEOUT}s")
-    if r_monitor.returncode != 0:
-        not_passed(f"monitor.py exited {r_monitor.returncode} -- {_last_line(r_monitor.stderr or r_monitor.stdout)}")
-
-    snapshot_rows, snapshot_err = fetch_latest_snapshot_rows()
-    if snapshot_err:
-        not_passed(snapshot_err)
-
-    # --- (f) final clean run, to guarantee completion regardless of exactly
-    # where the two crashes landed.
-    r_final = run_pipeline({}, FINAL_RUN_TIMEOUT)
-    if r_final is None:
-        not_passed(f"final clean run did not exit within {FINAL_RUN_TIMEOUT}s")
-    if r_final.returncode != 0:
-        not_passed(f"final clean run exited {r_final.returncode} -- {_last_line(r_final.stderr or r_final.stdout)}")
-
-    problem = check_converged(include_discount=True)
-    if problem is not None:
-        full_cleanup()
-        not_passed(f"after crash + schema evolution + burst + crash + final run: {problem}")
-
-    expected_changes = count_non_tombstone_events()
-    applied_changes = fetch_applied_changes()
-    if applied_changes is None:
-        full_cleanup()
-        not_passed("mart.cap_meta has no row with id=1")
-    if applied_changes != expected_changes:
-        full_cleanup()
-        direction = "over" if applied_changes > expected_changes else "under"
-        note = " -- looks like a broken exactly-once path (double-counting across the two crashes)" if direction == "over" else ""
-        not_passed(
-            f"mart.cap_meta.applied_changes={applied_changes}, expected {expected_changes} "
-            f"(independently drained non-tombstone event count){note}"
-        )
-
-    full_cleanup()
-
-    passed(
-        f"replica.offers (incl. discount_pct) converged with shop.offers after two injected crashes, "
-        f"a mid-stream additive schema change, and two bursts; mart.cap_meta.applied_changes="
-        f"{applied_changes} matches drained non-tombstone count exactly; lag snapshot recorded with "
-        f"{len(snapshot_rows)} partition row(s)"
-    )
+    with checkpoint():
+        message = run_chaos_checkpoint()
+    passed(message)
 
 
 if __name__ == "__main__":

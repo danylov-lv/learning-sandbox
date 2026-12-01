@@ -1,21 +1,8 @@
 """Validator for 09-cdc-debezium task 05 -- replica-lag-and-alerting.
 
-Two deterministic phases against a fresh connector s08-t05:
-
-  Phase 1 (caught up): after the connector's snapshot phase lands on
-  s08.t05.shop.offers, the materializer group's committed offsets are set
-  (without consuming a single message -- a manual offset commit, same
-  trick module 08's lag-monitoring validator uses) to exactly the current
-  high watermark, so consumer lag is provably zero. The learner's monitor
-  must record consumer_lag=0, alert=FALSE.
-
-  Phase 2 (fallen behind): a deterministic insert/update/delete burst is
-  applied to the source and allowed to stream onto the topic, but the
-  materializer group's committed offsets are never advanced -- consumer
-  lag becomes the size of the burst, comfortably over threshold. The
-  learner's monitor must record consumer_lag over threshold, alert=TRUE,
-  and a positive slot_lag_bytes (the source hasn't flushed the burst's WAL
-  off the slot yet).
+Checks a caught-up group, a group with a known backlog, and alert
+behavior at exactly the threshold. Compares persisted Kafka lag to broker
+offsets and bounds the measured slot lag with live WAL positions.
 
 Run from this task's directory:
 
@@ -47,8 +34,10 @@ from harness.common import (  # noqa: E402
     passed,
     register_connector,
     reset_topics,
+    slot_lsn_positions,
     source_connect,
     wait_for_connector_running,
+    wal_lag_bounds,
 )
 from generate import build_workload  # noqa: E402
 
@@ -179,9 +168,9 @@ def _apply_workload(conn, ops):
     conn.commit()
 
 
-def _run_monitor(timeout):
+def _run_monitor(timeout, threshold):
     env = os.environ.copy()
-    env["S08_LAG_THRESHOLD"] = str(LAG_THRESHOLD)
+    env["S08_LAG_THRESHOLD"] = str(threshold)
     try:
         return subprocess.run(
             ["uv", "run", "python", str(MONITOR_SCRIPT)],
@@ -213,6 +202,34 @@ def _count_snapshots(conn):
     cur = conn.cursor()
     cur.execute("SELECT count(*) FROM ops.t05_lag_snapshots")
     return cur.fetchone()[0]
+
+
+def _check_monitor_snapshot(expected_count, expected_lag, threshold):
+    before = slot_lsn_positions(SLOT_NAME, "confirmed_flush_lsn")
+    result = _run_monitor(MONITOR_RUN_TIMEOUT, threshold)
+    if result is None:
+        not_passed(f"monitor run {expected_count} did not exit within {MONITOR_RUN_TIMEOUT}s")
+    if result.returncode != 0:
+        not_passed(f"monitor run {expected_count} exited {result.returncode} -- {_last_line(result.stderr or result.stdout)}")
+    low_slot_lag, high_slot_lag = wal_lag_bounds(before, slot_lsn_positions(SLOT_NAME, "confirmed_flush_lsn"))
+
+    with mart_connect() as mart:
+        count = _count_snapshots(mart)
+        if count != expected_count:
+            not_passed(f"expected {expected_count} persisted snapshots after run {expected_count}, found {count}")
+        snap = _read_latest_snapshot(mart)
+
+    if snap["consumer_lag"] != expected_lag:
+        not_passed(f"snapshot {snap['snapshot_id']}: consumer_lag={snap['consumer_lag']}, expected {expected_lag}")
+    if not low_slot_lag <= snap["slot_lag_bytes"] <= high_slot_lag:
+        not_passed(
+            f"snapshot {snap['snapshot_id']}: slot_lag_bytes={snap['slot_lag_bytes']} "
+            f"outside [{low_slot_lag}, {high_slot_lag}]"
+        )
+    expected_alert = expected_lag > threshold
+    if snap["alert"] != expected_alert:
+        not_passed(f"snapshot {snap['snapshot_id']}: alert={snap['alert']}, expected {expected_alert} at threshold {threshold}")
+    return snap["snapshot_id"]
 
 
 def _reseed_source():
@@ -297,24 +314,7 @@ def main():
         if caught_up_lag != 0:
             not_passed(f"consumer_lag({GROUP_ID!r}, {TOPIC!r}) is {caught_up_lag} right after committing to the high watermark, expected 0")
 
-        r1 = _run_monitor(MONITOR_RUN_TIMEOUT)
-        if r1 is None:
-            not_passed(f"first monitor run did not exit within {MONITOR_RUN_TIMEOUT}s")
-        if r1.returncode != 0:
-            not_passed(f"first monitor run exited {r1.returncode} -- {_last_line(r1.stderr or r1.stdout)}")
-
-        mart = mart_connect()
-        try:
-            if _count_snapshots(mart) != 1:
-                not_passed(f"expected exactly 1 row in ops.t05_lag_snapshots after the first run, found {_count_snapshots(mart)}")
-            snap1 = _read_latest_snapshot(mart)
-        finally:
-            mart.close()
-
-        if snap1["consumer_lag"] != 0:
-            not_passed(f"snapshot {snap1['snapshot_id']}: consumer_lag={snap1['consumer_lag']}, expected 0 (caught up)")
-        if snap1["alert"] is not False:
-            not_passed(f"snapshot {snap1['snapshot_id']}: alert={snap1['alert']}, expected FALSE (caught up)")
+        first = _check_monitor_snapshot(1, caught_up_lag, LAG_THRESHOLD)
 
         # --- 5. PHASE 2: apply a burst, let it stream, but never advance the
         # materializer group's committed offsets.
@@ -336,38 +336,12 @@ def main():
                 f"(committed offsets should not have moved; topic grew from {baseline_total} to {burst_total})"
             )
 
-        r2 = _run_monitor(MONITOR_RUN_TIMEOUT)
-        if r2 is None:
-            not_passed(f"second monitor run did not exit within {MONITOR_RUN_TIMEOUT}s")
-        if r2.returncode != 0:
-            not_passed(f"second monitor run exited {r2.returncode} -- {_last_line(r2.stderr or r2.stdout)}")
+        behind = _check_monitor_snapshot(2, behind_lag, LAG_THRESHOLD)
+        boundary = _check_monitor_snapshot(3, behind_lag, behind_lag)
+        if not first < behind < boundary:
+            not_passed("each monitor invocation must append a new snapshot")
 
-        mart = mart_connect()
-        try:
-            snap_count = _count_snapshots(mart)
-            if snap_count != 2:
-                not_passed(f"expected exactly 2 rows in ops.t05_lag_snapshots after the second run, found {snap_count}")
-            snap2 = _read_latest_snapshot(mart)
-        finally:
-            mart.close()
-
-        if snap2["snapshot_id"] == snap1["snapshot_id"]:
-            not_passed("second monitor run did not add a new snapshot row (same snapshot_id as the first)")
-        if snap2["consumer_lag"] < LAG_THRESHOLD:
-            not_passed(f"snapshot {snap2['snapshot_id']}: consumer_lag={snap2['consumer_lag']}, expected >= {LAG_THRESHOLD}")
-        if snap2["alert"] is not True:
-            not_passed(f"snapshot {snap2['snapshot_id']}: alert={snap2['alert']}, expected TRUE (consumer_lag={snap2['consumer_lag']} > threshold={LAG_THRESHOLD})")
-        if snap2["slot_lag_bytes"] <= 0:
-            not_passed(
-                f"snapshot {snap2['snapshot_id']}: slot_lag_bytes={snap2['slot_lag_bytes']}, expected > 0 "
-                "(the burst's WAL should not be fully flushed off the slot yet)"
-            )
-
-        passed(
-            f"phase 1 snapshot {snap1['snapshot_id']}: consumer_lag=0, alert=FALSE; "
-            f"phase 2 snapshot {snap2['snapshot_id']}: consumer_lag={snap2['consumer_lag']}, "
-            f"alert=TRUE, slot_lag_bytes={snap2['slot_lag_bytes']}"
-        )
+        passed("verified Kafka and slot lag when caught up and behind; alert stays false at the threshold")
     finally:
         _final_cleanup()
 

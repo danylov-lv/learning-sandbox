@@ -1,7 +1,7 @@
 [project]
 name = "distributed-processing-spark"
 version = "0.1.0"
-description = "Module 06: PySpark distributed processing for the PriceWatch scraped price snapshots (lazy plans, shuffles, joins, UDFs, window functions, Parquet-on-MinIO, polars calibration)"
+description = "Module 06: PySpark distributed processing for the PriceWatch scraped price snapshots (lazy plans, shuffles, joins, UDFs, window functions, Parquet on S3-compatible storage, polars calibration)"
 requires-python = ">=3.12"
 dependencies = [
     "duckdb==1.5.4",

@@ -184,15 +184,16 @@ def _run_materialize(timeout):
 
 def _fetch_offers(conn, table):
     cur = conn.cursor()
-    cur.execute(f"SELECT offer_id, product_id, seller, price, currency, in_stock FROM {table}")
+    cur.execute(f"SELECT offer_id, product_id, seller, price, currency, in_stock, updated_at FROM {table}")
     rows = {}
-    for offer_id, product_id, seller, price, currency, in_stock in cur.fetchall():
+    for offer_id, product_id, seller, price, currency, in_stock, updated_at in cur.fetchall():
         rows[offer_id] = {
             "product_id": product_id,
             "seller": seller,
             "price": float(price),
             "currency": currency,
             "in_stock": in_stock,
+            "updated_at": updated_at,
         }
     return rows
 
@@ -220,7 +221,7 @@ def diff_offers(mart_conn, source_conn):
         m = mart_rows[offer_id]
         s = source_rows[offer_id]
         diffs = []
-        for field in ("product_id", "seller", "currency", "in_stock"):
+        for field in ("product_id", "seller", "currency", "in_stock", "updated_at"):
             if m[field] != s[field]:
                 diffs.append(f"{field}: replica={m[field]!r} source={s[field]!r}")
         if abs(m["price"] - s["price"]) > PRICE_TOLERANCE:

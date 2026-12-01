@@ -258,6 +258,58 @@ def consumer_lag(group, topic):
         consumer.close()
 
 
+def verify_injected_crash(result, after, topic, group, read_applied, *,
+                          previous_applied=0, start_offset=0, phase=None, min_offset=0):
+    if result is None:
+        not_passed(f"crash run did not exit at {after} processed changes")
+    marker = f"[crash-hook] hard-exiting after {after} messages"
+    if result.returncode != 1 or marker not in (result.stderr or "").splitlines():
+        not_passed(
+            f"crash hook did not fire at {after} processed changes: "
+            f"exit {result.returncode}, {_last_line(result.stderr or result.stdout)}"
+        )
+
+    offsets = end_offsets(topic)
+    if len(offsets) != 1:
+        not_passed(f"{topic} must have one partition for the injected crash scenario")
+    partition, end = next(iter(offsets.items()))
+    records = drain(topic, timeout=30, max_messages=end)
+    if len(records) != end:
+        not_passed(f"could not read the complete crash scenario from {topic}")
+    changes = []
+    for offset, (_, value) in enumerate(records):
+        op, *_ = change_op(decode_value(value))
+        if op is not None:
+            changes.append((offset, op))
+
+    committed_start = sum(offset < start_offset for offset, _ in changes)
+    # A resumed consumer can start at the broker cursor or a transactional mart cursor.
+    expected_counts = {committed_start + after, previous_applied + after}
+    applied = read_applied()
+    if applied not in expected_counts or not previous_applied < applied <= len(changes):
+        not_passed(f"mart committed {applied} changes at the crash, expected one of {sorted(expected_counts)}")
+    crash_offset, op = changes[applied - 1]
+    if committed_offsets(group, topic).get(partition, -1) > crash_offset:
+        not_passed(f"Kafka committed the crash record at offset {crash_offset} before the injected crash")
+    if crash_offset < min_offset or (phase == "snapshot" and op != "r") or (phase == "streaming" and op == "r"):
+        not_passed(f"crash fired in the wrong phase: op={op!r}, offset={crash_offset}")
+    return applied
+
+
+def wait_for_topic_total(topic, target, timeout=120):
+    deadline = time.monotonic() + timeout
+    total = 0
+    while time.monotonic() < deadline:
+        offsets = end_offsets(topic)
+        total = sum(offsets.values())
+        if total == target:
+            return offsets
+        if total > target:
+            not_passed(f"{topic} has {total} records, expected exactly {target}")
+        time.sleep(1)
+    not_passed(f"{topic} reached {total} records within {timeout}s, expected {target}")
+
+
 def reset_topics(prefix=TOPIC_PREFIX):
     """Delete every module topic (name starting with prefix) for a clean
     slate. Returns the list of topics deleted."""
@@ -420,6 +472,32 @@ def wait_for_connector_running(name, timeout=60):
     not_passed(f"connector {name} did not reach RUNNING within {timeout}s (last status: {last})")
 
 
+def stop_connector(name, timeout=30):
+    import requests
+
+    response = requests.put(f"{connect_url()}/connectors/{name}/stop", timeout=15)
+    if response.status_code == 404:
+        return False
+    response.raise_for_status()
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        status = connector_status(name)
+        if status is None:
+            return False
+        if status["connector"]["state"] == "STOPPED" and not status["tasks"]:
+            return True
+        time.sleep(0.5)
+    raise RuntimeError(f"connector {name} did not stop within {timeout}s")
+
+
+def resume_connector(name):
+    import requests
+
+    response = requests.put(f"{connect_url()}/connectors/{name}/resume", timeout=15)
+    response.raise_for_status()
+    return wait_for_connector_running(name)
+
+
 def delete_connector(name):
     """Delete a connector; ignore the case where it does not exist.
 
@@ -441,18 +519,12 @@ def delete_connector(name):
     """
     import requests
 
-    status = requests.get(f"{connect_url()}/connectors/{name}/status", timeout=10)
-    if status.status_code == 404:
+    if not stop_connector(name):
         return False
 
-    stop_resp = requests.put(f"{connect_url()}/connectors/{name}/stop", timeout=15)
-    if stop_resp.status_code not in (202, 204, 404):
-        stop_resp.raise_for_status()
-
-    if stop_resp.status_code != 404:
-        offsets_resp = requests.delete(f"{connect_url()}/connectors/{name}/offsets", timeout=15)
-        if offsets_resp.status_code not in (200, 404):
-            offsets_resp.raise_for_status()
+    offsets_resp = requests.delete(f"{connect_url()}/connectors/{name}/offsets", timeout=15)
+    if offsets_resp.status_code not in (200, 404):
+        offsets_resp.raise_for_status()
 
     resp = requests.delete(f"{connect_url()}/connectors/{name}", timeout=15)
     if resp.status_code not in (204, 404):
@@ -521,6 +593,27 @@ def replication_slots(conn):
         """)
         cols = [d.name for d in cur.description]
         return [dict(zip(cols, row)) for row in cur.fetchall()]
+
+
+def slot_lsn_positions(name, lsn_column):
+    from psycopg import sql
+
+    with source_connect() as conn:
+        row = conn.execute(
+            sql.SQL(
+                "SELECT pg_current_wal_lsn() - '0/0'::pg_lsn, {} - '0/0'::pg_lsn "
+                "FROM pg_replication_slots WHERE slot_name = %s"
+            ).format(sql.Identifier(lsn_column)),
+            (name,),
+        ).fetchone()
+    if row is None or row[1] is None:
+        not_passed(f"replication slot {name} has no {lsn_column} position")
+    return tuple(map(int, row))
+
+
+def wal_lag_bounds(before, after):
+    # Both positions may advance while the monitor runs.
+    return max(0, before[0] - after[1]), max(0, after[0] - before[1])
 
 
 def drop_slot(conn, name):

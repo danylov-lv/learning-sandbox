@@ -10,7 +10,7 @@ Then iterate with:
 
 The Airflow image has a JRE, pyspark 3.5, and the hadoop-aws/s3a jars baked
 in — Spark runs in local[*] mode inside the airflow container, no cluster
-involved. dags/smoke_env.py shows the exact SparkSession + s3a-against-MinIO
+involved. dags/smoke_env.py shows the exact SparkSession with S3A and SeaweedFS
 configuration that is known to work in this stack.
 
 Raw input (inside the container): /opt/sandbox/data/raw/dt=<ds>/prices.ndjson
@@ -51,7 +51,7 @@ def build_silver_partition(dt: str):
     - Missing input for dt -> raise (fail), as in task 04.
 
     Build the SparkSession exactly like dags/smoke_env.py does (endpoint
-    http://minio:9000, creds sandbox/sandbox123, path-style access) and stop
+    http://s3:9000, creds sandbox/sandbox123, path-style access) and stop
     it in a finally block — a leaked JVM in the scheduler container will
     bite the next run.
 

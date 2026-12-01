@@ -24,6 +24,10 @@ broke.
 
 ## What's required
 
+Keep using the raw staging input from Task 05. If you ran Task 04 for any
+of the fourteen dates, replay the Task 02 loader for those dates first so
+the contract gate can see the unfiltered JSON records.
+
 ### Step 1 — point the gate at 2025-06-10
 
 Run `t05_contract_gate` for `2025-06-10`. Your strict schema from task 05

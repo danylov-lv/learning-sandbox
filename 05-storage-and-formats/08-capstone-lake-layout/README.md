@@ -6,7 +6,7 @@ PriceWatch just signed two more marketplaces, and the finance team wants
 five years of retention instead of eighteen months. Call it 10x current
 volume, sustained. Over tasks 01-07 you measured every axis in isolation:
 Parquet vs CSV vs JSONL, five codecs, three row-group sizes, hive
-partitioning vs a high-cardinality trap, MinIO listing cost, Delta Lake
+partitioning vs a high-cardinality trap, S3 listing cost, Delta Lake
 commits and time travel, DuckDB pushdown. Nobody has committed to a single
 answer yet.
 

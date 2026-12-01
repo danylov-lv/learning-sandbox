@@ -16,7 +16,7 @@ But CDC isn't free: it requires database access, WAL retention discipline, a ded
   - Applying changes to a downstream replica correctly.
   - Schema evolution without breaking running connectors or consumers.
   - Replication slot lag measurement under change bursts.
-  - Idempotent, exactly-once materialization keyed by LSN.
+  - Idempotent, exactly-once materialization keyed by Kafka record identity.
 - A structured template (`ANSWER.md`) with five required section headings and guiding questions under each — no answers filled in.
 - `NOTES.md` for your post-task reflection.
 

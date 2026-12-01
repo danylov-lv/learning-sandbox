@@ -86,11 +86,11 @@ being precise about which one you're using:
 - **Event time**: when the thing being described actually happened —
   here, `event_ts`, the moment the scraper observed the price. This is a
   property of the event's payload, not of the pipeline.
-- **Ingestion time**: when the event was appended to the Kafka log (its
-  offset's implicit timestamp). Monotonic within a partition, by
-  construction — that's the whole reason offsets are useful for
-  replay/exactly-once — but it says nothing about when the event's subject
-  actually occurred.
+- **Ingestion time**: when the broker received and appended the event.
+  Kafka record timestamps can represent producer creation time
+  (`CreateTime`, the default here) or broker append time (`LogAppendTime`).
+  An offset records position within a partition. A later offset can carry
+  an earlier record timestamp.
 - **Processing time**: when YOUR consumer happens to read and handle the
   event. Depends on consumer lag, restarts, rebalances — the least
   meaningful clock of the three for answering a question like "how much
@@ -120,22 +120,15 @@ and every timestamp in `[00:00:00Z, 02:00:00Z)` lands in exactly one of the
 
 ## Why the late 2% breaks offset/processing-time windowing
 
-The corpus is built with EVENTS in non-decreasing event-time order, then
-Kafka `seq` / offset assigned to match that order — so far, offset and
-event time agree. Afterward, ~2% of events are selected and their
-`event_ts` is pulled 1-15 minutes earlier (clamped so it never falls
-before the corpus start), WITHOUT moving their position in the file. The
-result: offset (and therefore ingestion time, and therefore whenever your
-consumer processes it) still increases monotonically, but `event_ts` no
-longer does. A late event sits at a LATER offset than events with a LARGER
-`event_ts` — it appears to arrive "in the future" relative to its own
-timestamp.
+The generator first orders events by their initial event timestamp and
+assigns `seq` in that order. It then moves about 2% of the timestamps
+1 to 15 minutes earlier without changing their publish position. Some events
+therefore appear after others with later event timestamps.
 
-If you window by offset order (e.g. "bucket messages 1-N into window 1,
-N+1-2N into window 2") or by processing time (e.g. "bucket by
-`datetime.now()` when I read this message"), every late event lands in
-whatever window happens to be current when it's read — which is later,
-sometimes much later, than the window its `event_ts` actually belongs to.
+Bucketing by payload sequence approximates the original timestamp order
+and misses late events that cross a window boundary. Bucketing by the
+consumer's wall clock puts events into the window in which it runs,
+regardless of when the scraper observed them.
 Only reading `event_ts` out of the payload and flooring THAT gets every
 event, late or not, into its correct bucket.
 

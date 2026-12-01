@@ -36,7 +36,7 @@ from harness.common import (  # noqa: E402
     guarded,
     load_ground_truth,
     load_learner_module,
-    minio_endpoint,
+    s3_endpoint,
 )
 
 LAKE_DIR = DATA_DIR / "lake"
@@ -49,7 +49,7 @@ PREFIXES = [("lake", LAKE_DIR), ("lake-trap", TRAP_DIR)]
 def s3_client():
     return boto3.client(
         "s3",
-        endpoint_url=minio_endpoint(),
+        endpoint_url=s3_endpoint(),
         aws_access_key_id=S3_ACCESS_KEY,
         aws_secret_access_key=S3_SECRET_KEY,
         region_name="us-east-1",
@@ -57,7 +57,7 @@ def s3_client():
 
 
 def s3_filesystem():
-    host = minio_endpoint().split("://", 1)[1]
+    host = s3_endpoint().split("://", 1)[1]
     return pafs.S3FileSystem(
         endpoint_override=host,
         scheme="http",

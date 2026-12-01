@@ -2,7 +2,7 @@
 
 Exercises every stack component wired up by docker-compose.yml: warehouse Postgres
 via psycopg, alert-sink over HTTP, and a local pyspark session with an s3a
-round trip against MinIO. Run with:
+round trip against SeaweedFS. Run with:
 
     docker compose exec airflow-scheduler airflow dags test smoke_env 2025-06-01
 """
@@ -46,7 +46,7 @@ def check_spark():
 
     spark = (
         SparkSession.builder.appName("smoke_env")
-        .config("spark.hadoop.fs.s3a.endpoint", "http://minio:9000")
+        .config("spark.hadoop.fs.s3a.endpoint", "http://s3:9000")
         .config("spark.hadoop.fs.s3a.access.key", "sandbox")
         .config("spark.hadoop.fs.s3a.secret.key", "sandbox123")
         .config("spark.hadoop.fs.s3a.path.style.access", "true")

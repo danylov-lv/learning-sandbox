@@ -30,7 +30,7 @@ it right now, instead of waiting.
 
 ## What's given
 
-- `src/ttl.py` -- four functions to implement, all currently `raise
+- `src/ttl.py` -- five functions to implement, all currently `raise
   NotImplementedError`, prefixed `t04_`-style through the table name
   `t04_observations_ttl`:
   - `create_table_with_ttl(client)` -- create the TTL-bearing table.
@@ -49,16 +49,15 @@ it right now, instead of waiting.
 
 ## What's required
 
-Implement all four functions in `src/ttl.py`:
+Implement all five functions in `src/ttl.py`:
 
 1. **`create_table_with_ttl(client)`** -- `DROP TABLE IF EXISTS
    t04_observations_ttl` then create it fresh: same 8 columns as
    `observations_raw`, `ENGINE = MergeTree ORDER BY (category, product_id,
    scraped_at)`, plus a table-level `TTL scraped_at + INTERVAL 15 MONTH
    DELETE`. Idempotent -- safe to call repeatedly.
-2. **`load_from_raw(client)`** -- `INSERT INTO t04_observations_ttl SELECT
-   * FROM observations_raw`, landing all rows. Nothing should be expired
-   yet at this point: the TTL hasn't had a merge to act on.
+2. **`load_from_raw(client)`** -- copy all rows from `observations_raw`
+   unchanged. Leave removal of expired rows to ClickHouse's TTL.
 3. **`force_ttl(client)`** -- force ClickHouse to actually apply the TTL
    against the current parts, so expired rows are physically removed
    before you query anything. There is more than one way to do this; see
@@ -69,7 +68,8 @@ Implement all four functions in `src/ttl.py`:
 
 Try it by hand before trusting the validator -- create the table, load it,
 query the count BEFORE calling `force_ttl`, then again AFTER, and watch
-the number actually change:
+the number change when there are expired observations. The shared corpus
+has fixed dates, so all or none of it may expire when you try it by hand.
 
 ```bash
 uv run python -c "
@@ -94,34 +94,17 @@ Run, from this task's directory:
 uv run python tests/validate.py
 ```
 
-It:
+The validator checks the MergeTree definition and 15-month TTL. It pauses
+background merges while checking that the raw copy preserves every
+observation, then inserts two control rows that are already expired and
+still live, respectively. This guarantees both cases regardless of the
+dates in the shared corpus.
 
-- Computes the expected surviving count **itself, live, against
-  ClickHouse** -- `SELECT count() FROM observations_raw WHERE scraped_at
-  >= now() - INTERVAL 15 MONTH` -- rather than trusting a static answer
-  key. This is deliberate: `now()` moves every day, so the correct
-  surviving count moves with it. The validator computes the cutoff the
-  same way your table's TTL does, at the same moment it checks your
-  table, so both sides always agree regardless of what day this runs.
-  Sanity-checks that this expected count is neither 0 nor the full table
-  (a non-trivial split) -- if that ever fails, it means the corpus's date
-  range and "now" have drifted apart from this task's assumptions, and
-  you'll get a clear message instead of a confusing wrong-answer failure.
-- Drops any leftover `t04_*` table, then calls your
-  `create_table_with_ttl` and `load_from_raw`.
-- Calls your `force_ttl`.
-- Asserts `surviving_count_query()` returns **exactly** the expected
-  count computed above.
-- Asserts that count is strictly less than the full 500k -- proof the TTL
-  actually deleted something, not just a no-op.
-- Asserts `oldest_surviving_query()` is no older than the same cutoff
-  (`now() - INTERVAL 15 MONTH`, read fresh from ClickHouse) -- proof
-  nothing that should have expired survived.
-- Drops `t04_*` in a `finally`, whether the run passed or failed.
-
-Fails cleanly (`NOT PASSED: <reason>`, exit 1, no traceback) if the stack
-is down, a function still raises `NotImplementedError`, the surviving
-count doesn't match, or anything older than the cutoff is still there.
+It resumes merges, calls `force_ttl()`, and checks directly that expired
+rows are physically gone and that live rows were preserved. The count and
+oldest-timestamp queries must report the actual remaining data in the
+table. The validator prints `PASSED` or `NOT PASSED: <reason>` and drops
+the test table after the run.
 
 ## Estimated evenings
 

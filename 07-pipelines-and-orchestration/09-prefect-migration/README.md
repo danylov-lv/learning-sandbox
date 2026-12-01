@@ -40,7 +40,7 @@ actually differs once you've done both, not what the marketing decks claim.
      idempotently (running the same date twice must not change the row
      count or duplicate rows).
    - Write one row to `ops.load_audit` per run, with `dag_id =
-     'prefect:incremental_load'`.
+     'prefect:incremental_load'` and `status = 'success'` for a successful run.
 2. Configure retries on the tasks that talk to the outside world (file
    read, warehouse writes) — pick numbers you can justify, not just
    defaults left untouched.
@@ -65,14 +65,12 @@ From this task's directory:
 uv run python tests/validate.py
 ```
 
-The validator runs `src/flow.py --date 2025-06-04` twice (a date not used
-by any other task's validator), and checks: both runs exit 0; after the
-first run, `staging.price_records_raw` has exactly as many rows for that
-date as `data/ground-truth.json`'s `parseable_records` count for it; the
-row count is unchanged after the second run (idempotency); `ops.load_audit`
-has at least two rows for `dag_id='prefect:incremental_load'` on that date;
-and `COMPARISON.md` has all five required section headings filled with a
-substantial amount of content beyond the given template.
+The validator copies the June 4 source into a temporary June 17 partition
+and runs `src/flow.py --date 2025-06-17` twice. The first run must populate
+the empty staging partition with the expected number of rows. The second
+must preserve those line numbers and payloads. Each run must add one
+successful audit row. The validator removes its temporary input and
+staging partition afterward and checks that `COMPARISON.md` is complete.
 
 ## Estimated evenings
 

@@ -114,7 +114,7 @@ Run `uv run python tests/validate.py` from this task's directory. It:
    `decimal.handling.mode=double`, so `price`/`discount_pct` arrive as
    plain JSON numbers) and waits for `RUNNING`.
 4. Runs your `materialize.py`, then asserts `replica.offers` matches
-   `shop.offers` on every column except `discount_pct` -- which must still
+   `shop.offers` on the existing replica columns except `discount_pct` -- which must still
    be `NULL` everywhere, since the source doesn't have the column yet.
 5. Runs `ALTER TABLE shop.offers ADD COLUMN discount_pct NUMERIC(5,2)` for
    real, then drives a deterministic burst against the running connector:
@@ -123,7 +123,7 @@ Run `uv run python tests/validate.py` from this task's directory. It:
    sample of pre-existing ones.
 6. Runs your `materialize.py` again. **Must exit 0** -- a crash here means
    the consumer isn't reading the after-image defensively.
-7. Asserts `replica.offers` matches `shop.offers` **exactly**, including
+7. Asserts `replica.offers` matches `shop.offers` on the replica columns, including
    `discount_pct` (`NULL` where the source is `NULL`, matching value
    within `0.01` where it's set).
 8. Restores `shop.offers` to its stock schema, tears the connector down,

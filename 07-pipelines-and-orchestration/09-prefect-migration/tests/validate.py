@@ -6,6 +6,7 @@ Run from this task's directory:
 Targets module 07's own warehouse (localhost:54306, db pipelines).
 """
 
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -14,11 +15,12 @@ TASK_ROOT = Path(__file__).resolve().parents[1]
 MODULE_ROOT = TASK_ROOT.parent
 sys.path.insert(0, str(MODULE_ROOT))
 
-from harness.common import guarded, load_ground_truth, not_passed, passed, pg_connect  # noqa: E402
+from harness.common import guarded, load_ground_truth, not_passed, passed, pg_connect, raw_day_file  # noqa: E402
 
 FLOW_PATH = TASK_ROOT / "src" / "flow.py"
 COMPARISON_PATH = TASK_ROOT / "COMPARISON.md"
-VALIDATE_DT = "2025-06-04"
+SOURCE_DT = "2025-06-04"
+VALIDATE_DT = "2025-06-17"
 DAG_ID = "prefect:incremental_load"
 
 REQUIRED_HEADINGS = [
@@ -46,19 +48,64 @@ def run_flow():
     )
 
 
-def staging_count(conn, dt):
-    with conn.cursor() as cur:
-        cur.execute("select count(*) from staging.price_records_raw where dt = %s", (dt,))
-        return cur.fetchone()[0]
-
-
-def audit_row_count(conn, dt):
+def staging_rows(conn):
     with conn.cursor() as cur:
         cur.execute(
-            "select count(*) from ops.load_audit where dag_id = %s and dt = %s",
-            (DAG_ID, dt),
+            "SELECT line_no, payload::text FROM staging.price_records_raw WHERE dt = %s ORDER BY line_no",
+            (VALIDATE_DT,),
         )
+        return cur.fetchall()
+
+
+def audit_checkpoint(conn):
+    with conn.cursor() as cur:
+        cur.execute("SELECT coalesce(max(id), 0) FROM ops.load_audit")
         return cur.fetchone()[0]
+
+
+def check_fresh_audit(conn, checkpoint, run_number):
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT status FROM ops.load_audit WHERE dag_id = %s AND dt = %s AND id > %s",
+            (DAG_ID, VALIDATE_DT, checkpoint),
+        )
+        statuses = [row[0] for row in cur.fetchall()]
+    if statuses != ["success"]:
+        not_passed(f"flow run {run_number} must add exactly one successful audit row; found {statuses}")
+
+
+def check_load(conn, expected_count):
+    source = raw_day_file(SOURCE_DT)
+    target = raw_day_file(VALIDATE_DT)
+    if not source.is_file():
+        not_passed(f"missing {source} — run the module generator first")
+    if staging_rows(conn) or target.parent.exists():
+        not_passed(f"validation date {VALIDATE_DT} already has input or staging data")
+
+    target.parent.mkdir()
+    try:
+        shutil.copyfile(source, target)
+        previous_rows = None
+        for run_number in (1, 2):
+            checkpoint = audit_checkpoint(conn)
+            result = run_flow()
+            if result.returncode != 0:
+                tail = "\n".join((result.stdout + result.stderr).splitlines()[-40:])
+                not_passed(f"flow run {run_number} exited {result.returncode}:\n{tail}")
+
+            check_fresh_audit(conn, checkpoint, run_number)
+            rows = staging_rows(conn)
+            if len(rows) != expected_count:
+                not_passed(f"flow run {run_number}: found {len(rows)} staging rows, expected {expected_count}")
+            if previous_rows is not None and rows != previous_rows:
+                not_passed("rerunning the flow changed the staged line numbers or payloads")
+            previous_rows = rows
+    finally:
+        target.unlink(missing_ok=True)
+        target.parent.rmdir()
+        with conn.cursor() as cur:
+            cur.execute("DELETE FROM staging.price_records_raw WHERE dt = %s", (VALIDATE_DT,))
+        conn.commit()
 
 
 @guarded
@@ -67,45 +114,9 @@ def main():
         not_passed(f"missing {FLOW_PATH}")
 
     gt = load_ground_truth()
-    day_gt = gt.get("per_day", {}).get(VALIDATE_DT)
+    day_gt = gt["per_day"].get(SOURCE_DT)
     if day_gt is None:
-        not_passed(f"ground truth has no entry for {VALIDATE_DT} — run generate.py from the module root first")
-    expected_count = day_gt["parseable_records"]
-
-    conn = pg_connect()
-
-    result1 = run_flow()
-    if result1.returncode != 0:
-        tail = "\n".join((result1.stdout + result1.stderr).splitlines()[-40:])
-        not_passed(f"first run of flow.py exited {result1.returncode}:\n{tail}")
-
-    count1 = staging_count(conn, VALIDATE_DT)
-    if count1 != expected_count:
-        not_passed(
-            f"staging.price_records_raw has {count1} rows for dt={VALIDATE_DT} after first run, "
-            f"expected {expected_count} (ground truth parseable_records)"
-        )
-
-    result2 = run_flow()
-    if result2.returncode != 0:
-        tail = "\n".join((result2.stdout + result2.stderr).splitlines()[-40:])
-        not_passed(f"second run of flow.py exited {result2.returncode}:\n{tail}")
-
-    count2 = staging_count(conn, VALIDATE_DT)
-    if count2 != count1:
-        not_passed(
-            f"staging.price_records_raw row count for dt={VALIDATE_DT} changed between runs "
-            f"({count1} -> {count2}) — the load is not idempotent"
-        )
-
-    audits = audit_row_count(conn, VALIDATE_DT)
-    if audits < 2:
-        not_passed(
-            f"ops.load_audit has {audits} row(s) for dag_id='{DAG_ID}', dt={VALIDATE_DT}, expected >= 2 "
-            "(one per flow run)"
-        )
-
-    conn.close()
+        not_passed(f"ground truth has no entry for {SOURCE_DT} — run generate.py from the module root first")
 
     if not COMPARISON_PATH.exists():
         not_passed(f"missing {COMPARISON_PATH}")
@@ -121,7 +132,10 @@ def main():
             "(looks like the template was left mostly unfilled)"
         )
 
-    passed("flow ran twice idempotently, audit rows present, COMPARISON.md filled in")
+    with pg_connect() as conn:
+        check_load(conn, day_gt["parseable_records"])
+
+    passed("flow loaded an empty partition, preserved its rows on rerun, and added two successful audits")
 
 
 if __name__ == "__main__":

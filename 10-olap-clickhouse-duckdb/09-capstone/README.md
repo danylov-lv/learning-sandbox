@@ -87,8 +87,8 @@ lake -- no ClickHouse involved:
    reused here).
 
 Run `uv run python tests/validate_cp2.py`. It opens a DuckDB connection,
-checks all four functions against ground truth (and the single-file pruning
-proof for `electronics`), and fails cleanly if no lake is found on disk.
+checks the three business aggregates against ground truth and profiles
+`one_category_files` to prove that the filter pruned the full lake to one file, and fails cleanly if no lake is found on disk.
 
 **CP3.** Fill in every section of `DESIGN.md`, grounded in what CP1 and CP2
 actually showed you, and in the ClickHouse-vs-DuckDB tradeoffs task 08 asked
@@ -135,8 +135,8 @@ back into CP1/CP2 if anything regressed while you were working on it).
 - `SummingMergeTree` vs `AggregatingMergeTree` for a plain additive rollup
 - Reading a correct answer out of an unmerged rollup table: `GROUP BY ...
   sum()` / `-Merge()` combinators, independent of background merge timing
-- Hive partition pruning in DuckDB's `read_parquet(..., hive_partitioning=
-  true)`, and how to prove it happened (`filename=true`)
+- Hive partition pruning in DuckDB, source-file metadata, and file scan
+  counts in the query profile
 - Why two independent engines agreeing with a shared ground-truth answer key
   is a stronger correctness proof than either engine agreeing with itself
 - Tying a design memo's claims to numbers you actually measured, not

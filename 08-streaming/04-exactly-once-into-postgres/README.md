@@ -89,8 +89,8 @@ where you already have real transactions).
      by the crash hook exits nonzero, which is expected and fine.
    - Safe to run repeatedly, including from a completely fresh state (no
      rows in either `core.t04_category_totals` or your `ops.t04_*` table)
-     -- the validator drops the result table before every grading run and
-     expects your consumer to rebuild it correctly from scratch.
+     -- the validator drops the result and task-owned tables before every
+     grading run and expects your consumer to rebuild them from scratch.
 
 Try it by hand before trusting the validator:
 
@@ -107,8 +107,8 @@ Run `uv run python tests/validate.py` from this task's directory. It:
 
 - Resets `s07.t04.*` topics, creates `s07.t04.price-updates` (6
   partitions), and produces the **full** corpus (200,000 events) onto it.
-- Drops `core.t04_category_totals` (and the common `ops.t04_offsets` /
-  `ops.t04_seen` table names defensively) for a clean slate.
+- Drops `core.t04_category_totals` and tables in schema `ops` with the
+  prefix `t04_` for a clean slate.
 - Runs your consumer with `S07_CRASH_AFTER=50000` -- expects a nonzero
   exit (the crash hook firing), tolerated.
 - Runs your consumer again with `S07_CRASH_AFTER=130000` -- same, a second
@@ -122,8 +122,8 @@ Run `uv run python tests/validate.py` from this task's directory. It:
   matches `price_sum_all` within `0.10`.
 - A `cnt` that comes out too high on any category is called out explicitly
   as double-counting from redelivered messages -- that's what happens if
-  the Kafka offset commit is placed before the crash hook without the
-  Postgres side being made idempotent first.
+  a redelivered event is applied again without idempotency on the
+  Postgres side.
 
 Fails gracefully (`NOT PASSED: <reason>`, exit 1, no traceback) if the
 stack is down, the consumer script is missing, either crash run somehow

@@ -103,9 +103,11 @@ Run `uv run python tests/validate.py` from this task's directory. It:
    the tombstone that follows each delete) directly against the source and
    waits for it to stream onto the topic, but never advances the
    materializer group's committed offsets. Runs your monitor again; asserts
-   the newest row has `consumer_lag >= 1000`, `alert=TRUE`, and
-   `slot_lag_bytes > 0`.
-6. Tears everything down, drops the snapshots table, and reseeds the
+   the newest row matches broker lag and has `alert=TRUE`. Checks the slot lag
+   against WAL positions before and after both measurements.
+6. Runs the monitor again with the threshold set to the observed consumer
+   lag and requires a new snapshot with `alert=FALSE`.
+7. Tears everything down, drops the snapshots table, and reseeds the
    source, leaving the stack clean for the next task.
 
 Fails gracefully (`NOT PASSED: <reason>`, exit 1, no traceback) if the stack

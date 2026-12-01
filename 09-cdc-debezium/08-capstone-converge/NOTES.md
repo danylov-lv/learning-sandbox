@@ -2,7 +2,7 @@
 
 ## Design chosen
 
-(fill in -- dedup key (offset pair vs. LSN), and why the dedup gate, the
+(fill in -- Kafka record identity, and why the dedup gate, the
 replica upsert/delete, and the applied_changes aggregate all had to share
 one mart transaction)
 

@@ -23,7 +23,7 @@ Learners are told not to read this file.
 - Stock stub must fail cleanly: NOT PASSED, exit 1, no traceback.
 - Pass-path proven with throwaway reference implementations kept in a
   session scratchpad, never committed.
-- Shared state (MinIO bucket, `data/` derived dirs) restored to stock
+- Shared state (S3 bucket, `data/` derived dirs) restored to stock
   afterwards.
 
 ## 2026-07-09 decontamination note
@@ -34,7 +34,7 @@ lacked `NOTES.md`). Replaced with proper `NotImplementedError` stubs,
 leftovers (`results-local.json`, `__pycache__`) removed, fail-paths
 re-verified.
 
-## Task 05 empirics (MinIO)
+## Task 05 S3 benchmark baseline
 
 - On the 400k set: `data/lake` uploads as 18 objects (1 file/partition);
   `data/lake-trap` as ~2400 objects (~300 category dirs).
@@ -56,7 +56,7 @@ re-verified.
 - `optimize.compact()` metrics keys are `numFilesAdded`/`numFilesRemoved`.
 - `vacuum` needs `dry_run=False` + `enforce_retention_duration=False` +
   `retention_hours=0` to actually delete.
-- MinIO S3 leg requires `storage_options`
+- S3 leg requires `storage_options`
   `AWS_ENDPOINT_URL`/`AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY`/
   `AWS_ALLOW_HTTP=true`/`AWS_S3_ALLOW_UNSAFE_RENAME=true`; worked at full
   scale (s3 table version 6, 400k rows).
@@ -88,6 +88,5 @@ re-verified.
   `data/{formats,codecs,rowgroups,lake,lake-trap,delta,capstone-lake}`.
 - Learner results at `<task>/results-local.json` (gitignored via
   `**/*-local.json`).
-- MinIO on ports 9301/9302, bucket `price-lake`, creds
-  `sandbox`/`sandbox123`.
+- See the [module setup](../README.md#start-object-storage-for-tasks-05-and-06) for the current S3 endpoint and bucket.
 - `harness/common.py` is the single helper module for validators.

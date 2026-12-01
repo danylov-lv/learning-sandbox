@@ -4,7 +4,7 @@
 
 A week into the Spark rewrite, a teammate asks the uncomfortable question out loud: the monthly rollup job — dedupe, aggregate by month, a filtered slice, top-3-per-source — fits comfortably in RAM on one laptop. Did any of this actually need a cluster framework? You've been deep enough in `explain()` output and shuffle tuning that it's easy to forget the dataset in front of you is 2 million rows and under a gigabyte. Somewhere there's a size where Spark's local-mode JVM startup, container overhead, and shuffle bookkeeping stop being background noise and start being the point — and somewhere below that size, all of it is pure tax you're paying for a machine you're not using.
 
-This task makes you find that line for yourself instead of taking it on faith. You reimplement the exact jobs from tasks 01-05 in polars against the same dataset, check your results against the same `ground-truth.json` those tasks' validators use, run a timed version of both stacks on your own machine, and write down what you actually saw — not what a blog post says you should see.
+This task compares the cost of executing the same job on your machine. You reimplement the exact jobs from tasks 01-05 in polars against the same dataset, check your results against the same `ground-truth.json` those tasks' validators use, run a timed version of both stacks on your own machine, and write down what you actually saw — not what a blog post says you should see.
 
 ## What's given
 
@@ -30,7 +30,7 @@ uv run python 07-polars-calibration/tests/bench.py               # polars half, 
 uv run python 07-polars-calibration/tests/validate.py             # the gate
 ```
 
-Fill in `NOTES.md`. This task's deliverable is partly the writeup: a **Measurements** table with both wall-clock numbers, and a **Calibration memo** answering, in your own words and your own numbers, where the crossover is on your machine — dataset size, job shape, and per-job overhead all factor in — and where it stops being overkill: what changes at 50M rows? At 500M? When the input no longer fits on one disk, or one machine's RAM?
+In `NOTES.md`, record both timings and the dataset size, then explain what the numbers show for this run. The Spark timer starts after `SparkSession` creation. Both measurements cover reading the input through producing the rollups, with process startup outside the timed interval. To compare launch overhead, time both complete commands separately. You can investigate where the relative cost changes by repeating both benchmarks against the same regenerated dataset at a different size. Discuss what might change once the input exceeds one machine's RAM or disk.
 
 ## Completion criteria
 
@@ -40,7 +40,7 @@ Fill in `NOTES.md`. This task's deliverable is partly the writeup: a **Measureme
 - `monthly_rollup`'s `rows_by_month` matches exactly (int equality); `price_sum_by_month` matches within a small floating-point tolerance, for every month key.
 - `filter_probe`'s `rows` matches exactly; `price_sum` matches within tolerance.
 - `top3_per_source` matches `ground-truth.json`'s `top_n_per_source.by_source` **in order**, per source, for all 20 sources.
-- `results-local.json` has both a `polars` and a `spark` entry, each with `wall_seconds > 0`. There is no ratio gate here — the point of this task is that you see the two numbers, not that one beats the other by some margin. `tests/bench.py` writes this file; don't hand-edit it.
+- `results-local.json` has both a `polars` and a `spark` entry, each reporting a finite, positive `wall_seconds` and a row count that matches the current dataset. Either engine may be faster. `tests/bench.py` writes this file; don't hand-edit it.
 - `NOTES.md` has real content, with a higher bar than usual — this task's deliverable is partly the writeup.
 
 ## Estimated evenings

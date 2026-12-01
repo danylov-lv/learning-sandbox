@@ -78,21 +78,13 @@ prove a fresh group can rewind and see it all again.
 
 ## Completion criteria
 
-Run `uv run python tests/validate.py` from this task's directory. It does
-**not** trust your producer's own printed counts — it independently:
+Run `uv run python tests/validate.py` from this task's directory. It:
 
-- Requires the topic `s07.t01.price-updates` to exist and hold exactly
-  `total_events` messages (ground truth), summed across partitions via high
-  watermarks.
-- Drains the topic under three separate, freshly-generated consumer groups
-  (each with a random suffix, so none has ever been used before) and asserts
-  each one reads exactly `total_events` messages — proving fan-out (two
-  independent groups both see the whole log) and replay (a third fresh group,
-  read again from offset 0, sees it all too).
-- Samples ~200 messages and asserts every key is non-null; across the full
-  topic, asserts every distinct `product_id` key lands on exactly one
-  partition (key-based routing) and that the count of distinct `product_id`
-  keys equals ground truth's `distinct_products_with_events`.
+- Confirms the topic has six partitions and contains exactly the generated
+  corpus. Checks the encoded product key and order within each partition.
+- Runs `src/read_history.py` with two fresh consumer groups. Each must print
+  the full count and commit its offsets to the end of the topic. It runs the
+  reader again with the first group and checks that it prints zero.
 - Requires `NOTES.md`'s "Log vs queue: written comparison" section to be
   filled in with real content (at least ~600 characters, discussing offsets,
   acks, consumer groups, competing consumers, and replay by name).

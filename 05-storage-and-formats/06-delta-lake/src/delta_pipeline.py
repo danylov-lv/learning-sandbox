@@ -30,7 +30,7 @@ from pathlib import Path
 
 MODULE_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(MODULE_ROOT))
-# harness.common has the MinIO endpoint/credentials (minio_endpoint(), S3_ACCESS_KEY,
+# harness.common has the S3 endpoint and credentials (s3_endpoint(), S3_ACCESS_KEY,
 # S3_SECRET_KEY, S3_BUCKET) needed to build storage_options for s3:// table_uris.
 
 
@@ -43,7 +43,7 @@ def initial_load(raw_dir: Path, table_uri: str) -> int:
             at. Must not already exist when this is called (this is the
             table's first commit). If table_uri is an s3:// URI, this
             function is also responsible for building the storage_options
-            dict write_deltalake needs to reach MinIO (endpoint, access
+            dict write_deltalake needs to reach the S3 store (endpoint, access
             key, secret key from harness.common, plus whatever flags make
             delta-rs accept a plain-http, non-AWS S3 endpoint) and passing
             it through. Local paths need no storage_options.
@@ -170,9 +170,9 @@ if __name__ == "__main__":
     metrics = compact(TABLE_URI)
     print(f"compact: {metrics}")
 
-    # Repeat steps 1-2 (only) against MinIO. Figure out the storage_options
+    # Repeat steps 1-2 (only) against the S3 store. Figure out the storage_options
     # write_deltalake/DeltaTable need to talk to a non-AWS S3-compatible
-    # endpoint (see harness.common for the MinIO endpoint/credentials, and
+    # endpoint (see harness.common for the S3 endpoint and credentials, and
     # hint-3 if you get stuck). No schema evolution or compaction on this leg.
     S3_TABLE_URI = "s3://price-lake/delta/snapshots"
 

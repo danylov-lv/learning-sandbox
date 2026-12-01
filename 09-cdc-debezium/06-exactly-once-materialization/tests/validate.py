@@ -27,13 +27,13 @@ os.environ.setdefault("PGCONNECT_TIMEOUT", "5")
 
 from harness.common import (  # noqa: E402
     change_op,
+    create_topic,
     debezium_pg_connector_config,
     decode_value,
     delete_connector,
     drain,
     drop_publication,
     drop_slot,
-    end_offsets,
     guarded,
     load_ground_truth,
     mart_connect,
@@ -43,7 +43,10 @@ from harness.common import (  # noqa: E402
     replication_slots,
     reset_topics,
     source_connect,
+    committed_offsets,
+    verify_injected_crash,
     wait_for_connector_running,
+    wait_for_topic_total,
 )
 from generate import build_workload  # noqa: E402
 
@@ -52,21 +55,13 @@ SLOT_NAME = "s08_t06_slot"
 PUB_NAME = "s08_t06_pub"
 TOPIC_PREFIX = "s08.t06"
 OFFERS_TOPIC = "s08.t06.shop.offers"
+GROUP_ID = "t06-materializer"
 
 MATERIALIZE_SCRIPT = TASK_ROOT / "src" / "materialize.py"
 CONNECTOR_RUNNING_TIMEOUT = 60
-SNAPSHOT_DRAIN_TIMEOUT = 60.0
 STREAM_CATCHUP_TIMEOUT = 120
 CRASH_AFTER_1 = 8000
-# _maybe_crash's `processed` counter resets to 0 at the start of every run
-# (see src/materialize.py main()), so this is a PER-RUN threshold, not a
-# cumulative stream position. With a 20000-row snapshot + 3100-message burst
-# (23100 total) and crash run 1 consuming/committing ~8000 of them, only
-# ~15100 messages remain for crash run 2 -- so its threshold must be well
-# under that, not "18000" (which was never reachable in a single run and
-# made the second crash a no-op). 10000 here lands the second crash at
-# cumulative stream position ~18000 (8000 + 10000), matching the original
-# "further into the stream" intent.
+# Each run starts its own processed-record counter.
 CRASH_AFTER_2 = 10000
 CRASH_RUN_TIMEOUT = 300
 FULL_RUN_TIMEOUT = 300
@@ -144,7 +139,7 @@ def _apply_burst(ops):
         for op in ops:
             if op["op"] == "update":
                 cur.execute(
-                    "UPDATE shop.offers SET price = %s, in_stock = %s WHERE offer_id = %s",
+                    "UPDATE shop.offers SET price = %s, in_stock = %s, updated_at = now() WHERE offer_id = %s",
                     (op["price"], op["in_stock"], op["offer_id"]),
                 )
             elif op["op"] == "delete":
@@ -160,36 +155,6 @@ def _apply_burst(ops):
         conn.commit()
     finally:
         conn.close()
-
-
-def _wait_streaming_caught_up(topic, expected_total, timeout):
-    """Poll the topic's high watermark until it reaches expected_total,
-    proving Debezium has streamed every WAL record produced by the burst
-    onto the topic before we start counting messages against a fixed corpus.
-
-    NOTE: this used to poll replication_slots()'s lag_bytes (computed
-    against restart_lsn) until it hit 0. That check is unreliable here:
-    restart_lsn on a Postgres logical replication slot only advances on
-    specific internal triggers (observed live: it can stay pinned well
-    behind confirmed_flush_lsn indefinitely once the burst's writes stop,
-    regardless of how long you wait or whether you generate more unrelated
-    WAL activity afterward) -- it is not a synchronous function of "has
-    Debezium drained the WAL it needs to." Task 05 deliberately measures
-    lag via confirmed_flush_lsn instead of restart_lsn for exactly this
-    reason (see its README/docstring). Waiting on the topic's own message
-    count is a direct, reliable proxy for "the burst fully landed on Kafka"
-    and matches what this function is actually trying to prove."""
-    deadline = time.time() + timeout
-    last_total = None
-    while time.time() < deadline:
-        last_total = sum(end_offsets(topic).values())
-        if last_total >= expected_total:
-            return
-        time.sleep(2)
-    not_passed(
-        f"topic {topic} only reached {last_total} messages within {timeout}s, "
-        f"expected at least {expected_total}"
-    )
 
 
 def _run_materialize(env_overrides, timeout):
@@ -215,10 +180,10 @@ def _read_source_offers():
     conn = source_connect()
     try:
         cur = conn.cursor()
-        cur.execute("SELECT offer_id, product_id, seller, price, currency, in_stock FROM shop.offers")
+        cur.execute("SELECT offer_id, product_id, seller, price, currency, in_stock, updated_at FROM shop.offers")
         return {
             row[0]: {"product_id": row[1], "seller": row[2], "price": float(row[3]),
-                      "currency": row[4], "in_stock": row[5]}
+                      "currency": row[4], "in_stock": row[5], "updated_at": row[6]}
             for row in cur.fetchall()
         }
     finally:
@@ -229,10 +194,10 @@ def _read_replica_offers():
     conn = mart_connect()
     try:
         cur = conn.cursor()
-        cur.execute("SELECT offer_id, product_id, seller, price, currency, in_stock FROM replica.offers")
+        cur.execute("SELECT offer_id, product_id, seller, price, currency, in_stock, updated_at FROM replica.offers")
         return {
             row[0]: {"product_id": row[1], "seller": row[2], "price": float(row[3]),
-                      "currency": row[4], "in_stock": row[5]}
+                      "currency": row[4], "in_stock": row[5], "updated_at": row[6]}
             for row in cur.fetchall()
         }
     finally:
@@ -255,15 +220,11 @@ def _read_applied_changes():
         conn.close()
 
 
-def _count_expected_non_tombstone_changes():
-    events = drain(OFFERS_TOPIC, from_beginning=True, timeout=FINAL_DRAIN_TIMEOUT)
-    expected = 0
-    for _key, raw in events:
-        payload = decode_value(raw)
-        op, _before, _after = change_op(payload)
-        if op is not None:
-            expected += 1
-    return expected
+def _count_expected_non_tombstone_changes(expected_records):
+    events = drain(OFFERS_TOPIC, from_beginning=True, timeout=FINAL_DRAIN_TIMEOUT, max_messages=expected_records)
+    if len(events) != expected_records:
+        not_passed(f"could not read all {expected_records} records from {OFFERS_TOPIC}")
+    return sum(change_op(decode_value(value))[0] is not None for _, value in events)
 
 
 def _restore_source():
@@ -299,56 +260,28 @@ def main():
     )
 
     try:
+        create_topic(OFFERS_TOPIC, partitions=1)
         register_connector(connector_def)
         wait_for_connector_running(CONNECTOR_NAME, timeout=CONNECTOR_RUNNING_TIMEOUT)
 
-        snapshot_events = drain(OFFERS_TOPIC, from_beginning=True, timeout=SNAPSHOT_DRAIN_TIMEOUT)
-        snapshot_r = sum(
-            1 for _key, raw in snapshot_events
-            if change_op(decode_value(raw))[0] == "r"
-        )
         expected_snapshot = gt["row_counts"]["offers"]
-        if snapshot_r != expected_snapshot:
-            not_passed(
-                f"{OFFERS_TOPIC} snapshot has {snapshot_r} op=r events, expected exactly "
-                f"{expected_snapshot} -- did the connector finish snapshotting?"
-            )
+        wait_for_topic_total(OFFERS_TOPIC, expected_snapshot)
 
         burst = build_workload(seed=WORKLOAD_SEED, n_insert=N_INSERT, n_update=N_UPDATE, n_delete=N_DELETE)
         _apply_burst(burst)
         # tombstones.on.delete=true publishes a tombstone right after every
         # delete's own op=d event -- two Kafka messages per deleted row.
         expected_after_burst = expected_snapshot + N_INSERT + N_UPDATE + 2 * N_DELETE
-        _wait_streaming_caught_up(OFFERS_TOPIC, expected_after_burst, STREAM_CATCHUP_TIMEOUT)
+        wait_for_topic_total(OFFERS_TOPIC, expected_after_burst, STREAM_CATCHUP_TIMEOUT)
 
-        # --- crash run 1: kill mid-stream. Nonzero exit expected and tolerated.
-        r1 = _run_materialize({"S08_CRASH_AFTER": str(CRASH_AFTER_1)}, CRASH_RUN_TIMEOUT)
-        if r1 is None:
-            not_passed(
-                f"first crash run (S08_CRASH_AFTER={CRASH_AFTER_1}) did not exit within "
-                f"{CRASH_RUN_TIMEOUT}s -- the crash hook should hard-exit almost immediately "
-                "once it reaches the count"
-            )
-        if r1.returncode == 0:
-            tail = (r1.stdout or "")[-1000:] + (r1.stderr or "")[-1000:]
-            not_passed(
-                f"first crash run (S08_CRASH_AFTER={CRASH_AFTER_1}) exited 0 -- expected a nonzero "
-                f"exit from the injected os._exit(1) crash hook; is materialize.py calling "
-                f"_maybe_crash? output tail:\n{tail}"
-            )
-
-        # --- crash run 2: kill mid-stream again, further in. Nonzero exit expected.
-        r2 = _run_materialize({"S08_CRASH_AFTER": str(CRASH_AFTER_2)}, CRASH_RUN_TIMEOUT)
-        if r2 is None:
-            not_passed(
-                f"second crash run (S08_CRASH_AFTER={CRASH_AFTER_2}) did not exit within "
-                f"{CRASH_RUN_TIMEOUT}s"
-            )
-        if r2.returncode == 0:
-            tail = (r2.stdout or "")[-1000:] + (r2.stderr or "")[-1000:]
-            not_passed(
-                f"second crash run (S08_CRASH_AFTER={CRASH_AFTER_2}) exited 0 -- expected a "
-                f"nonzero exit from the injected crash hook; output tail:\n{tail}"
+        previous_applied = 0
+        for after in (CRASH_AFTER_1, CRASH_AFTER_2):
+            cursors = committed_offsets(GROUP_ID, OFFERS_TOPIC)
+            start_offset = max(0, next(iter(cursors.values()), -1))
+            result = _run_materialize({"S08_CRASH_AFTER": str(after)}, CRASH_RUN_TIMEOUT)
+            previous_applied = verify_injected_crash(
+                result, after, OFFERS_TOPIC, GROUP_ID, _read_applied_changes,
+                previous_applied=previous_applied, start_offset=start_offset,
             )
 
         # --- clean run: no crash env, must catch up and exit 0.
@@ -362,7 +295,7 @@ def main():
             tail = (r3.stdout or "")[-1500:] + (r3.stderr or "")[-1500:]
             not_passed(f"final clean run exited {r3.returncode} -- output tail:\n{tail}")
 
-        expected_changes = _count_expected_non_tombstone_changes()
+        expected_changes = _count_expected_non_tombstone_changes(expected_after_burst)
 
         source_offers = _read_source_offers()
         replica_offers = _read_replica_offers()
@@ -378,7 +311,7 @@ def main():
 
         for offer_id, expected_row in source_offers.items():
             actual_row = replica_offers[offer_id]
-            for field in ("product_id", "seller", "currency", "in_stock"):
+            for field in ("product_id", "seller", "currency", "in_stock", "updated_at"):
                 if actual_row[field] != expected_row[field]:
                     not_passed(
                         f"offer_id {offer_id}: replica.offers.{field}={actual_row[field]!r}, "

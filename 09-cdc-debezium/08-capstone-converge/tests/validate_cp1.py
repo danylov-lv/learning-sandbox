@@ -23,6 +23,7 @@ import os
 import subprocess
 import sys
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 TASK_ROOT = Path(__file__).resolve().parents[1]
@@ -31,12 +32,14 @@ sys.path.insert(0, str(MODULE_ROOT))
 
 from harness.common import (  # noqa: E402
     change_op,
+    create_topic,
     debezium_pg_connector_config,
     decode_value,
     delete_connector,
     drain,
     drop_publication,
     drop_slot,
+    end_offsets,
     guarded,
     load_ground_truth,
     mart_connect,
@@ -76,12 +79,15 @@ def _last_line(text):
 
 
 def teardown_connector():
+    import psycopg
+
     delete_connector(CONNECTOR_NAME)
     conn = source_connect()
     try:
         try:
             drop_slot(conn, SLOT_NAME)
-        except Exception:
+        except psycopg.errors.ObjectInUse:
+            conn.rollback()
             time.sleep(5)
             drop_slot(conn, SLOT_NAME)
         drop_publication(conn, PUBLICATION_NAME)
@@ -199,6 +205,7 @@ def register_cap_connector():
         CONNECTOR_NAME, TOPIC_PREFIX, SLOT_NAME, PUBLICATION_NAME, "shop.offers",
         extra={"decimal.handling.mode": "double"},
     )
+    create_topic(TOPIC, partitions=1)
     register_connector(connector_def)
     wait_for_connector_running(CONNECTOR_NAME, timeout=CONNECTOR_RUNNING_TIMEOUT)
 
@@ -225,7 +232,7 @@ def run_pipeline(env_overrides=None, timeout=FIRST_RUN_TIMEOUT):
 
 def _fetch_offers(conn, table, extra_cols=""):
     cur = conn.cursor()
-    cur.execute(f"SELECT offer_id, product_id, seller, price, currency, in_stock{extra_cols} FROM {table}")
+    cur.execute(f"SELECT offer_id, product_id, seller, price, currency, in_stock, updated_at{extra_cols} FROM {table}")
     return cur.fetchall(), [d.name for d in cur.description]
 
 
@@ -274,7 +281,7 @@ def check_converged(include_discount=False):
     for offer_id in sorted(mart_ids & source_ids):
         m, s = mart[offer_id], source[offer_id]
         diffs = []
-        for field in ("product_id", "seller", "currency", "in_stock"):
+        for field in ("product_id", "seller", "currency", "in_stock", "updated_at"):
             if m[field] != s[field]:
                 diffs.append(f"{field}: replica={m[field]!r} source={s[field]!r}")
         if abs(m["price"] - s["price"]) > PRICE_TOLERANCE:
@@ -299,13 +306,11 @@ def count_non_tombstone_events(topic=TOPIC, timeout=60.0):
     """Independently drains the whole topic and counts every event whose
     decoded op is not None (i.e. every 'r'/'c'/'u'/'d' -- tombstones don't
     count as an applied change)."""
-    n = 0
-    for _key, value in drain(topic, from_beginning=True, timeout=timeout):
-        payload = decode_value(value)
-        op, _before, _after = change_op(payload)
-        if op is not None:
-            n += 1
-    return n
+    expected_records = sum(end_offsets(topic).values())
+    events = drain(topic, from_beginning=True, timeout=timeout, max_messages=expected_records)
+    if not expected_records or len(events) != expected_records:
+        not_passed(f"could not read all {expected_records} records from {topic}")
+    return sum(change_op(decode_value(value))[0] is not None for _, value in events)
 
 
 def fetch_applied_changes():
@@ -319,32 +324,43 @@ def fetch_applied_changes():
         conn.close()
 
 
-def full_cleanup():
-    teardown_connector()
-    drop_result_tables()
-    restore_source_schema()
-    try:
-        subprocess.run(
-            ["uv", "run", "python", "generate.py"],
-            cwd=str(MODULE_ROOT),
-            capture_output=True,
-            text=True,
-            timeout=120,
-        )
-    except subprocess.SubprocessError:
-        pass
+def reseed_source():
+    subprocess.run(
+        ["uv", "run", "python", "generate.py"],
+        cwd=str(MODULE_ROOT),
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=True,
+    )
 
 
-@guarded
-def main():
-    if not PIPELINE_SCRIPT.exists():
-        not_passed(f"src/pipeline.py not found at {PIPELINE_SCRIPT}")
-
+@contextmanager
+def checkpoint():
     teardown_connector()
     drop_result_tables()
     restore_source_schema()
     ensure_source_seeded()
 
+    try:
+        yield
+    finally:
+        failed = sys.exc_info()[0] is not None
+        errors = []
+        for cleanup in (teardown_connector, drop_result_tables, restore_source_schema, reseed_source):
+            try:
+                cleanup()
+            except (Exception, SystemExit) as exc:
+                errors.append(f"{cleanup.__name__}: {exc}")
+        if errors:
+            reason = f"capstone cleanup failed ({', '.join(errors)})"
+            if failed:
+                print(f"WARNING: {reason}", file=sys.stderr)
+            else:
+                not_passed(reason)
+
+
+def run_steady_checkpoint():
     register_cap_connector()
 
     r1 = run_pipeline(timeout=FIRST_RUN_TIMEOUT)
@@ -369,16 +385,13 @@ def main():
 
     problem = check_converged()
     if problem is not None:
-        full_cleanup()
         not_passed(f"after burst: {problem}")
 
     expected_changes = count_non_tombstone_events()
     applied_changes = fetch_applied_changes()
     if applied_changes is None:
-        full_cleanup()
         not_passed("mart.cap_meta has no row with id=1 -- was ensure_tables run?")
     if applied_changes != expected_changes:
-        full_cleanup()
         direction = "over" if applied_changes > expected_changes else "under"
         hint = " (double-counting?)" if direction == "over" else " (lost updates / dedup too aggressive?)"
         not_passed(
@@ -386,13 +399,20 @@ def main():
             f"(independently drained non-tombstone event count){hint}"
         )
 
-    full_cleanup()
-
-    passed(
+    return (
         f"replica.offers converged with shop.offers after snapshot + burst "
         f"({WORKLOAD_N_INSERT} inserts, {WORKLOAD_N_UPDATE} updates, {WORKLOAD_N_DELETE} deletes); "
         f"mart.cap_meta.applied_changes={applied_changes} matches drained non-tombstone count exactly"
     )
+
+
+@guarded
+def main():
+    if not PIPELINE_SCRIPT.exists():
+        not_passed(f"src/pipeline.py not found at {PIPELINE_SCRIPT}")
+    with checkpoint():
+        message = run_steady_checkpoint()
+    passed(message)
 
 
 if __name__ == "__main__":

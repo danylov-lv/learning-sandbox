@@ -47,12 +47,13 @@ not new pipeline logic.
      `2025-06-06`, `2025-06-07`, and `2025-06-08` from
      `staging.price_records_raw`. Confirm those three days are now empty and
      the other 11 are untouched.
+   - From this task directory, run `uv run python tests/validate.py --before-repair`.
+     It verifies the hole and saves the current audit checkpoint.
    - Repair only those 3 days with a **scoped** backfill (same CLI, date
-     range narrowed to just the hole) — not a full 14-day rerun. The other
-     11 days should not get a second load.
-5. Confirm the repair worked: all 14 days back to correct counts, and
-   `ops.load_audit` now shows two `success` runs for the 3 repaired days
-   (the original backfill, and the repair) versus one for the other 11.
+     range narrowed to the hole). Choose the reprocessing option that lets
+     Airflow rerun a completed date. Leave the other 11 dates alone.
+5. Confirm the repair worked: all 14 days have the expected counts. Compare
+   the audit rows added since the checkpoint to see which dates ran.
 
 ## Completion criteria
 
@@ -62,9 +63,10 @@ across all 14 days:
 - `staging.price_records_raw` row count per day equals `ground-truth.json`'s
   `parseable_records` for that day (no day short, no day doubled).
 - No `line_no` duplication within any day (count vs. distinct count).
-- `ops.load_audit` has at least 2 `success` rows for each of
-  `2025-06-06`/`06-07`/`06-08`, and at least 1 `success` row for every other
-  day among the 14.
+- The checkpoint records a successful Airflow backfill for every date
+  before the repair. Since the checkpoint, each of the three repaired dates
+  has a successful Airflow backfill audit row and the DAG has no new audit
+  rows for other dates.
 
 Fails gracefully (`NOT PASSED: <reason>`, exit 1, no traceback) if Docker is
 down or any day is missing/incomplete.

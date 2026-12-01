@@ -53,8 +53,8 @@ def main():
         sys.exit(2)
     group_id = sys.argv[1]
 
-    # TODO: build the Consumer, assign all partitions of TOPIC at
-    #       OFFSET_BEGINNING, poll until idle for a few seconds, count
+    # TODO: build the Consumer, subscribe to TOPIC with the supplied group,
+    #       poll until idle for a few seconds, count
     #       messages, print the count.
     raise NotImplementedError
 

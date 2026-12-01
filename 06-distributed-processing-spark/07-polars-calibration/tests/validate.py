@@ -6,6 +6,7 @@ lazily so this stays importable without pyspark installed):
     uv run python 07-polars-calibration/tests/validate.py
 """
 
+import math
 import sys
 from pathlib import Path
 
@@ -105,7 +106,9 @@ def main():
         if len(got_list) != len(expected_list):
             fail(f"top3_per_source[{src}] has {len(got_list)} entries, expected {len(expected_list)}")
         for i, (got, expected) in enumerate(zip(got_list, expected_list)):
-            if int(got["product_id"]) != expected["product_id"] or abs(float(got["price"]) - expected["price"]) > 1e-6:
+            price = float(got["price"])
+            if (int(got["product_id"]) != expected["product_id"] or not math.isfinite(price)
+                    or abs(price - expected["price"]) > 1e-6):
                 fail(
                     f"top3_per_source[{src}][{i}] = {got}, expected {expected} "
                     "(order matters: price desc, ties broken by product_id desc)"
@@ -124,8 +127,11 @@ def main():
         entry = results[key]
         if not isinstance(entry, dict) or "wall_seconds" not in entry:
             fail(f"results-local.json['{key}'] missing 'wall_seconds'")
-        if not (entry["wall_seconds"] > 0):
-            fail(f"results-local.json['{key}']['wall_seconds']={entry['wall_seconds']}, expected > 0")
+        seconds = entry["wall_seconds"]
+        if not math.isfinite(seconds) or seconds <= 0:
+            fail(f"results-local.json['{key}']['wall_seconds']={seconds}, expected a finite positive value")
+        if entry.get("rows_verified") != gt["distinct_rows"]:
+            fail(f"{key} measured a different dataset size; rerun both benchmark modes on the current dataset")
 
     check_notes_filled(TASK_ROOT / "NOTES.md", min_chars=NOTES_MIN_CHARS)
 

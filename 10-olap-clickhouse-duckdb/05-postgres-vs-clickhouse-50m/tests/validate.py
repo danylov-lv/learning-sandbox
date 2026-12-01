@@ -30,10 +30,12 @@ from harness.common import (  # noqa: E402
     ch_client,
     guarded,
     load_ground_truth,
+    matches_count,
     not_passed,
     passed,
     pg_connect,
     time_it,
+    within_tolerance,
     write_baseline,
 )
 from src.compare import ch_answer, pg_answer  # noqa: E402
@@ -63,11 +65,11 @@ def _check_result(label, got, expected):
         except (TypeError, ValueError):
             not_passed(f"{label}()[{cat!r}] is not a (count, avg_price) pair: {got[cat]!r}")
 
-        if int(count) != exp_count:
+        if not matches_count(count, exp_count):
             not_passed(
                 f"{label}(): category={cat!r} count={count}, expected {exp_count} exactly"
             )
-        if abs(float(avg) - exp_avg) > AVG_TOLERANCE:
+        if not within_tolerance(avg, exp_avg, AVG_TOLERANCE):
             not_passed(
                 f"{label}(): category={cat!r} avg={avg}, expected {exp_avg} "
                 f"within {AVG_TOLERANCE}"

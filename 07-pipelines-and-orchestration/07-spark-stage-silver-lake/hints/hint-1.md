@@ -1,6 +1,6 @@
 # Hint 1
 
-Start from `dags/smoke_env.py` — its `check_spark` task is a working SparkSession with s3a against this stack's MinIO. Your job is that, plus three ideas:
+Start from `dags/smoke_env.py` — its `check_spark` task is a working SparkSession with s3a against this stack's S3 bucket. Your job is that, plus three ideas:
 
 1. Spark's JSON reader has *modes* for handling records it can't parse, and a way to keep the evidence instead of silently nulling bad lines. The docs for the JSON data source list both. The default mode is already more forgiving than you might expect — the question is how you *see* which rows were bad.
 

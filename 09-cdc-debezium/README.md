@@ -100,7 +100,7 @@ reproducible change bursts against the source.
 | 03 | updates-and-deletes-downstream | Apply `before`/`after` diffs and tombstones to a downstream replica table correctly, including deletes | 1 evening |
 | 04 | schema-evolution | Add/rename a column on the source table without breaking a running connector or consumer | 1-2 evenings |
 | 05 | replica-lag-and-alerting | Measure replication slot lag (bytes and time) and alert past a threshold under a change burst | 1 evening |
-| 06 | exactly-once-materialization | LSN-ordered idempotent upsert into the mart so redelivery/restart doesn't corrupt state (ties to module 08 task 04) | 1-2 evenings |
+| 06 | exactly-once-materialization | Idempotent apply with Kafka record identities into the mart so redelivery/restart doesn't corrupt state (ties to module 08 task 04) | 1-2 evenings |
 | 07 | cdc-vs-rescraping-writeup | Written: where CDC beats periodic re-scraping/re-querying, where it's overkill | 1 evening |
 | 08 | capstone-converge | Multi-evening: full source→Debezium→mart pipeline that provably converges (`mart == source`) after a scripted insert/update/delete burst, survives connector restarts | multi-evening |
 
@@ -112,7 +112,7 @@ reproducible change bursts against the source.
   prefix.
 - Task 06 (exactly-once-materialization) is the direct continuation of
   module 08 task 04 (exactly-once-into-postgres): idempotent upsert +
-  offset/LSN bookkeeping in the same transaction, this time driven by a
+  Kafka offset bookkeeping in the same transaction, this time driven by a
   change-data-capture stream instead of an application-level event stream.
 - Task 08's convergence grading (`mart == source`) is a straightforward
   `SELECT` comparison run by the validator — no reference solution, just an
@@ -133,7 +133,7 @@ reproducible change bursts against the source.
   pinning WAL
 - Schema evolution strategies that don't break a running connector or its
   consumers
-- Exactly-once materialization: idempotent upsert keyed by source LSN/offset
+- Exactly-once materialization: idempotent apply keyed by Kafka record identity
 
 ## How to work
 

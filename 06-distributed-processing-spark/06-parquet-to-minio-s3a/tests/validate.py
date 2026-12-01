@@ -48,7 +48,7 @@ def main():
     from pyspark.sql import functions as F
     from pyspark.errors import AnalysisException
 
-    spark = SparkSession.builder.appName("06-parquet-to-minio-s3a-validate").master("local[*]").getOrCreate()
+    spark = SparkSession.builder.appName("06-parquet-to-s3a-validate").master("local[*]").getOrCreate()
     spark.sparkContext.setLogLevel("ERROR")
     spark.conf.set("spark.sql.adaptive.enabled", "false")
 

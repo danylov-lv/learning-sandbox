@@ -91,8 +91,8 @@ It:
 - Drops any leftover `t03_*` table, calls your `create_table` and
   `insert_batch`.
 - Asserts `count_before_merge()` equals the exact number of rows inserted
-  (nothing silently dropped or collapsed at insert time -- collapsing only
-  ever happens at merge/query time, never on INSERT).
+  before merging. See the scaffold's note on `optimize_on_insert`
+  for preserving the duplicate versions during insertion.
 - Asserts `count_after_dedup()` equals the exact number of distinct natural
   keys.
 - Runs `deduped_state_query()` and asserts it returns exactly one row per

@@ -105,7 +105,8 @@ uv run python src/monitor.py                          # one lag snapshot
 uv run python tests/validate_cp1.py
 ```
 
-Resets the topic, produces the full corpus, drops all four tables, runs
+Resets the topic, publishes the corpus with one earlier observation
+following a newer one for the same product, drops all four tables, runs
 `pipeline.py` once to completion, and checks `mart.t10_category_totals`,
 `mart.t10_window_category`, and `core.t10_latest_price` against
 `data/ground-truth.json` exactly.
@@ -118,15 +119,15 @@ Only after CP1 passes.
 uv run python tests/validate_cp2.py
 ```
 
-Resets everything again, then drives your pipeline through: an injected
-mid-stream crash (nonzero exit expected and tolerated), TWO concurrent
-`pipeline.py` instances in the same group launched at once (forcing a
-rebalance the moment the second one joins — both must reach idle-exit and
-exit 0), a final single clean run to guarantee completion regardless of
-how that rebalance happened to split partitions, and one `monitor.py` run
-(a lag snapshot with `lag >= 0` must exist). Then the SAME exact-match
-checks as CP1, against the SAME ground truth. A category `cnt` that comes
-out too high is called out explicitly as a broken exactly-once path.
+Resets the topic and tables and publishes the first part of the corpus.
+Confirms that the injected crash follows a durable database write while
+Kafka still has uncommitted work. Starts one recovery member, waits for its
+assignment, and joins a second member during recovery. The validator
+observes a disjoint two-member assignment before sending the rest of the
+corpus. Both members must exit cleanly after progressing through the topic.
+A final clean run confirms the pipeline can reopen its committed cursors.
+The validator compares the monitor's snapshot with the broker's offsets
+for every partition and checks the same database results as CP1.
 
 ### CP3 — design writeup
 

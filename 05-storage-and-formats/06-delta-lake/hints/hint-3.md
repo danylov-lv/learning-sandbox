@@ -43,13 +43,13 @@ you don't override it), and `enforce_retention_duration=True` (the
 default) will raise rather than let you vacuum below the safe retention
 window. Return `metrics`.
 
-## MinIO leg
+## S3 run
 
 `storage_options` dict, sourced from `harness.common`'s
-`minio_endpoint()`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`:
+`s3_endpoint()`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`:
 
 ```
-AWS_ENDPOINT_URL       = harness.common.minio_endpoint()
+AWS_ENDPOINT_URL       = harness.common.s3_endpoint()
 AWS_ACCESS_KEY_ID      = harness.common.S3_ACCESS_KEY
 AWS_SECRET_ACCESS_KEY  = harness.common.S3_SECRET_KEY
 AWS_ALLOW_HTTP         = "true"

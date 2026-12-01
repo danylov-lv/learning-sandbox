@@ -55,7 +55,7 @@ intent and validator internals.
 - Naive `partitionBy("month")` without a prior `repartition("month")` sprays
   one file per (input partition x month); repartition-by-partition-column first
   gives exactly 1 file per partition. Dedup + month-partitioned write of the 2M
-  set to MinIO via s3a: ~34 s.
+  set to object storage via s3a: ~34 s.
 - Broadcast enrich of both reference tables (20-row sources, 240-row
   categories): two BroadcastHashJoin nodes, zero SortMergeJoin; inner join on
   `category_id` preserves all rows (verified, categories.csv covers 1..240).
@@ -108,7 +108,7 @@ intent and validator internals.
   cleanly (`NOT PASSED`, exit 1, no tracebacks), pass paths proven with
   throwaway reference implementations in a gitignored `scratch/` dir, stubs
   restored byte-identical afterward, `scratch/` removed. No reference solutions
-  committed anywhere. MinIO bucket left empty; `data/` left at stock
+  committed anywhere. The S3 bucket was left empty; `data/` left at stock
   (raw-events + reference + ground-truth.json).
 - Root-level `probe_*.py` scripts from the foundation session were folded into
   these notes and deleted.

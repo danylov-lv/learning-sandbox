@@ -31,10 +31,10 @@ and it has a safety default that will refuse to delete anything recent
 unless you explicitly override it — read what happens if you call it with
 its defaults on a table you just modified.
 
-For the MinIO leg: `write_deltalake`/`DeltaTable` both take a
+For the S3 run: `write_deltalake`/`DeltaTable` both take a
 `storage_options` dict for non-local URIs. AWS S3 environment variable
 names are the vocabulary delta-rs expects here (endpoint, access key,
 secret key, plus flags for "this isn't real AWS, don't assume HTTPS / don't
-assume rename semantics"). `harness.common` has the MinIO endpoint helper
+assume rename semantics"). `harness.common` has the S3 endpoint helper
 and credentials this module already uses for other tasks — reuse it rather
 than hardcoding another copy of `sandbox`/`sandbox123`.

@@ -1,4 +1,4 @@
-"""Upload a local dataset tree to MinIO (S3-compatible), preserving relative paths.
+"""Upload a local dataset tree to S3-compatible object storage, preserving relative paths.
 
 Walks local_dir recursively and uploads every regular file found under it,
 using the file's path relative to local_dir, joined onto prefix, as the
@@ -11,7 +11,7 @@ Object storage has no directories — the "month=2025-01/" segment is just
 characters inside a flat key, not a real path component. Do not try to
 "create" it; simply build the right key string per file.
 
-Endpoint and credentials come from harness.common: minio_endpoint(),
+Endpoint and credentials come from harness.common: s3_endpoint(),
 S3_ACCESS_KEY, S3_SECRET_KEY. bucket and prefix are passed in by the caller
 (tests/bench.py), not hardcoded here.
 

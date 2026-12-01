@@ -34,13 +34,9 @@ Behavior contract:
 
 Why (partition, offset) and not source LSN
 --------------------------------------------
-Debezium's `source` block on every payload carries the change's LSN, and
-that would work as a dedup key too -- but (partition, offset) is already
-exactly what Kafka uses to decide "have I seen this message before" for
-its OWN offset bookkeeping, so reusing it here means one mental model for
-both layers, and it is available on every message without reaching into
-`payload["source"]["lsn"]`. Either key is a valid answer; pick one and be
-consistent -- do not dedup on some events by offset and others by LSN.
+Kafka (partition, offset) identifies each record within this task's topic
+across consumer restarts. Debezium's source LSN is a WAL position that
+multiple snapshot records can share.
 
 Schema evolution (discount_pct)
 ---------------------------------

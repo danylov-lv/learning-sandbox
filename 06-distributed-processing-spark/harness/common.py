@@ -10,9 +10,11 @@ Spark-only helpers (get_plan/plan_has) import pyspark lazily so importing
 this module on the host never requires pyspark to be installed.
 """
 
+import csv
 import functools
 import importlib.util
 import json
+import math
 import os
 import re
 import sys
@@ -28,7 +30,7 @@ GROUND_TRUTH_PATH = DATA_DIR / "ground-truth.json"
 # module root at /workspace).
 CONTAINER_WORKSPACE = "/workspace"
 
-S3_ENDPOINT_IN_NETWORK = "http://minio:9000"  # from inside the compose network
+S3_ENDPOINT_IN_NETWORK = "http://s3:9000"  # from inside the compose network
 S3_ACCESS_KEY = "sandbox"
 S3_SECRET_KEY = "sandbox123"
 S3_BUCKET = "price-lake-05"
@@ -53,12 +55,20 @@ def load_ground_truth():
 
 
 def approx(actual, expected, rel_tol=1e-6, what="value"):
+    if not math.isfinite(actual) or not math.isfinite(expected):
+        fail(f"{what}: expected finite numbers, got actual={actual}, expected={expected}")
     if expected == 0:
         if abs(actual) > 1e-9:
             fail(f"{what}: expected 0, got {actual}")
         return
     if abs(actual - expected) / abs(expected) > rel_tol:
         fail(f"{what}: expected {expected}, got {actual}")
+
+
+def read_reference(path, id_column, *fields):
+    """Read the values of the requested CSV fields by ID."""
+    with path.open(newline="", encoding="utf-8") as f:
+        return {row[id_column]: tuple(row[field] for field in fields) for row in csv.DictReader(f)}
 
 
 def load_learner_module(path, name):
@@ -144,9 +154,9 @@ def check_notes_filled(notes_path, min_chars=200, what="NOTES.md"):
         )
 
 
-def minio_endpoint():
-    """MinIO S3 API endpoint as seen from the host (e.g. for boto3/duckdb httpfs)."""
-    port = os.environ.get("SANDBOX_05_MINIO_PORT", "9501")
+def s3_endpoint():
+    """S3 API endpoint as seen from the host."""
+    port = os.environ.get("SANDBOX_05_S3_PORT", "9501")
     return f"http://localhost:{port}"
 
 
@@ -176,3 +186,15 @@ def plan_has(plan_text, pattern):
         plan_has(plan, "BroadcastHashJoin") and not plan_has(plan, "SortMergeJoin")
     """
     return re.search(pattern, plan_text) is not None
+
+
+def count_plan_nodes(plan_text, operator):
+    """Count physical operator IDs in a formatted plan tree."""
+    pattern = rf"^[ \t|:+*\-]*{re.escape(operator)}\b[^\n]*[ \t]\((\d+)\)[ \t]*$"
+    return len(set(re.findall(pattern, plan_text, re.MULTILINE)))
+
+
+def adaptive_final_plan(plan_text):
+    """Read the executed tree of a formatted AdaptiveSparkPlan."""
+    _, marker, tail = plan_text.partition("== Final Plan ==")
+    return tail.split("== Initial Plan ==", 1)[0] if marker else None

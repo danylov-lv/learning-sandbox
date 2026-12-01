@@ -2,7 +2,7 @@
 
 ## Design chosen & why
 
-(fill in -- idempotent dedup table keyed on Kafka offset or source.lsn, or
+(fill in -- idempotent dedup table keyed on Kafka partition and offset, or
 transactional offset storage, and why you picked that one over the other)
 
 ## Why a crash cannot double-count the aggregate

@@ -29,6 +29,7 @@ sys.path.insert(0, str(TASK_ROOT))
 
 from harness.common import (  # noqa: E402
     PARQUET_DIR,
+    check_category_pruning,
     duckdb_connect,
     guarded,
     load_ground_truth,
@@ -91,23 +92,7 @@ def main():
                 )
 
         # 3. Partition pruning proof.
-        files = list(one_category_files(con, PROBE_CATEGORY))
-        if len(files) != 1:
-            not_passed(
-                f"one_category_files(con, {PROBE_CATEGORY!r}) returned "
-                f"{len(files)} file(s): {files} -- expected exactly ONE (all "
-                "other 7 partitions should have been pruned); check the WHERE "
-                "clause filters on the partition column `category` and that "
-                "hive_partitioning=true is set"
-            )
-        (only_file,) = files
-        expected_fragment = f"category={PROBE_CATEGORY}"
-        if expected_fragment not in str(only_file).replace("\\", "/"):
-            not_passed(
-                f"one_category_files(con, {PROBE_CATEGORY!r}) returned "
-                f"{only_file!r}, which does not look like the "
-                f"{expected_fragment} partition file"
-            )
+        only_file = check_category_pruning(con, one_category_files, PROBE_CATEGORY)
 
         passed(
             f"total_rows={n}; {len(expected_by_cat)} categories matched ground "

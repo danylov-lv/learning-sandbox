@@ -125,9 +125,9 @@ def check_notes_filled(notes_path, min_chars=200, what="NOTES.md"):
         )
 
 
-def minio_endpoint():
+def s3_endpoint():
     import os
-    port = os.environ.get("SANDBOX_04_MINIO_PORT", "9301")
+    port = os.environ.get("SANDBOX_04_S3_PORT", "9301")
     return f"http://localhost:{port}"
 
 

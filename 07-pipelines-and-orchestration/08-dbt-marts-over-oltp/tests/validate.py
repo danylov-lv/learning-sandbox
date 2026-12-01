@@ -8,10 +8,12 @@ module 07's warehouse. Requires module 02's docker-compose stack up and
 seeded — see README "What's given" if this fails at the preflight step.
 """
 
+import json
 import os
 import subprocess
 import sys
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 TASK_ROOT = Path(__file__).resolve().parents[1]
 MODULE_ROOT = TASK_ROOT.parent
@@ -74,9 +76,15 @@ def schema_relations(conn, schema, relkinds=("r", "v")):
         return dict(cur.fetchall())
 
 
-def run_dbt_build():
+def run_dbt_build(artifact_dir):
     result = subprocess.run(
-        ["uv", "run", "dbt", "build", "--project-dir", str(SRC_DIR), "--profiles-dir", str(SRC_DIR)],
+        [
+            "uv", "run", "dbt", "build",
+            "--project-dir", str(SRC_DIR),
+            "--profiles-dir", str(SRC_DIR),
+            "--target-path", str(artifact_dir),
+            "--write-json",
+        ],
         cwd=str(TASK_ROOT),
         capture_output=True,
         text=True,
@@ -85,8 +93,54 @@ def run_dbt_build():
     return result
 
 
-@guarded
-def main():
+def check_project_artifacts(artifact_dir):
+    manifest = json.loads((artifact_dir / "manifest.json").read_text(encoding="utf-8"))
+    results = json.loads((artifact_dir / "run_results.json").read_text(encoding="utf-8"))["results"]
+    nodes = manifest["nodes"]
+    executed = {result["unique_id"]: result["status"] for result in results}
+    project = manifest["metadata"]["project_name"]
+    model_ids = {
+        name: f"model.{project}.{name}"
+        for name in EXPECTED_STAGING_VIEWS | {AGG_MART, INCR_MART}
+    }
+
+    config = nodes.get(model_ids[INCR_MART], {}).get("config", {})
+    if config.get("materialized") != "incremental" or not config.get("unique_key"):
+        not_passed(f"{INCR_MART} must use incremental materialization and define a unique_key")
+
+    relevant_models = set(model_ids.values())
+    tests = [
+        node for node_id, node in nodes.items()
+        if executed.get(node_id) == "pass" and node.get("test_metadata")
+        and node.get("attached_node") in relevant_models
+    ]
+    staging_models = {model_ids[name] for name in EXPECTED_STAGING_VIEWS}
+    staging_names = {node["test_metadata"]["name"] for node in tests if node["attached_node"] in staging_models}
+    mart_names = {node["test_metadata"]["name"] for node in tests if node["attached_node"] not in staging_models}
+    for layer, names, required in (
+        ("staging", staging_names, {"not_null", "unique", "relationships"}),
+        ("marts", mart_names, {"not_null", "unique"}),
+    ):
+        missing = required - names
+        if missing:
+            not_passed(f"{layer} is missing passing generic tests: {', '.join(sorted(missing))}")
+    if "accepted_values" not in staging_names | mart_names:
+        not_passed("no passing accepted_values test found on a staging or mart model")
+
+    custom_macros = {
+        macro_id for macro_id, macro in manifest["macros"].items()
+        if macro["package_name"] == project
+        and Path(macro["original_file_path"]).as_posix() == "macros/custom_tests.sql"
+    }
+    if not any(
+        node["test_metadata"]["kwargs"].get("column_name")
+        and custom_macros.intersection(node["depends_on"]["macros"])
+        for node in tests
+    ):
+        not_passed("no passing column test from src/macros/custom_tests.sql found")
+
+
+def validate_builds(artifact_dir):
     conn = pg02_connect()
 
     with conn.cursor() as cur:
@@ -96,11 +150,12 @@ def main():
 
     before_public = public_schema_relations(conn)
 
-    result = run_dbt_build()
+    result = run_dbt_build(artifact_dir)
     if result.returncode != 0:
         tail = "\n".join(result.stdout.splitlines()[-40:])
         not_passed(f"`dbt build` exited {result.returncode}:\n{tail}")
 
+    check_project_artifacts(artifact_dir)
     after_public = public_schema_relations(conn)
     new_in_public = after_public - before_public
     if new_in_public:
@@ -192,7 +247,7 @@ def main():
     conn.close()
 
     # Second build: proves the incremental model is stable, not append-only.
-    result2 = run_dbt_build()
+    result2 = run_dbt_build(artifact_dir)
     if result2.returncode != 0:
         tail = "\n".join(result2.stdout.splitlines()[-40:])
         not_passed(f"second `dbt build` exited {result2.returncode}:\n{tail}")
@@ -209,7 +264,11 @@ def main():
             f"({rc1} -> {rc2}) — an incremental model over a static source should be stable"
         )
 
-    passed("staging views, both marts, dbt tests, and incremental stability all check out")
+@guarded
+def main():
+    with TemporaryDirectory(prefix="learning-sandbox-dbt-") as directory:
+        validate_builds(Path(directory))
+    passed("staging views, both marts, required dbt tests, and incremental stability all check out")
 
 
 if __name__ == "__main__":

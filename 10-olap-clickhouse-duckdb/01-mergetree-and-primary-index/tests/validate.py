@@ -17,6 +17,7 @@ Run from this task's directory:
 """
 
 import sys
+from collections import Counter
 from pathlib import Path
 
 TASK_ROOT = Path(__file__).resolve().parents[1]
@@ -27,11 +28,13 @@ sys.path.insert(0, str(TASK_ROOT))
 from harness.common import (  # noqa: E402
     ch_client,
     ch_query,
-    ch_read_rows,
+    ch_profile_query,
     guarded,
     load_ground_truth,
+    matches_count,
     not_passed,
     passed,
+    within_tolerance,
 )
 from src.queries import (  # noqa: E402
     category_instock_agg,
@@ -41,10 +44,16 @@ from src.queries import (  # noqa: E402
 )
 
 AVG_TOLERANCE = 0.01
+SUM_TOLERANCE = 0.01
 PRUNE_MAX_PRODUCT_ID = 50
 # The pruned read must be a small fraction of the full-scan read to count
 # as proof of pruning, not just "somewhat less".
 PRUNE_FRACTION = 0.10
+
+
+def _check_sum(label, rows, expected):
+    if len(rows) != 1 or len(rows[0]) != 1 or not within_tolerance(rows[0][0], expected, SUM_TOLERANCE):
+        not_passed(f"{label}() must return the correct price sum as a single value")
 
 
 @guarded
@@ -62,27 +71,27 @@ def main():
 
         got = {r[0]: (r[1], r[2]) for r in rows}
 
-        missing = [cat for cat in expected if cat not in got]
-        if missing:
-            not_passed(f"category_instock_agg() is missing categories: {missing}")
+        if set(expected) != set(got) or len(rows) != len(expected):
+            not_passed("category_instock_agg() must return one row per category")
 
         for cat, (exp_count, exp_avg) in (
             (c, (v["count"], v["avg"])) for c, v in expected.items()
         ):
             count, avg = got[cat]
-            if int(count) != exp_count:
+            if not matches_count(count, exp_count):
                 not_passed(
                     f"category_instock_agg(): category={cat!r} count={count}, "
                     f"expected {exp_count} exactly"
                 )
-            if abs(float(avg) - exp_avg) > AVG_TOLERANCE:
+            if not within_tolerance(avg, exp_avg, AVG_TOLERANCE):
                 not_passed(
                     f"category_instock_agg(): category={cat!r} avg={avg}, "
                     f"expected {exp_avg} within {AVG_TOLERANCE}"
                 )
 
         # 2. Pruning proof: full scan vs an ORDER-BY-prefix-aligned filter.
-        full_reads = ch_read_rows(full_scan_sum(), client=client)
+        full_rows, full_reads, _ = ch_profile_query(full_scan_sum(), client=client)
+        _check_sum("full_scan_sum", full_rows, gt["price_sum"])
         if full_reads < total_rows * 0.9:
             not_passed(
                 f"full_scan_sum() read only {full_reads} rows out of {total_rows} -- "
@@ -90,9 +99,17 @@ def main():
                 "prunable WHERE clause"
             )
 
-        pruned_reads = ch_read_rows(
-            pruned_sum("electronics", PRUNE_MAX_PRODUCT_ID), client=client
+        category = "electronics"
+        expected_pruned = ch_query(
+            "SELECT sum(price) FROM observations_raw "
+            "WHERE category = {category:String} AND product_id < {limit:UInt32}",
+            params={"category": category, "limit": PRUNE_MAX_PRODUCT_ID},
+            client=client,
+        )[0][0]
+        pruned_rows, pruned_reads, _ = ch_profile_query(
+            pruned_sum(category, PRUNE_MAX_PRODUCT_ID), client=client
         )
+        _check_sum("pruned_sum", pruned_rows, expected_pruned)
         if pruned_reads >= full_reads:
             not_passed(
                 f"pruned_sum() read {pruned_reads} rows, full_scan_sum() read "
@@ -106,36 +123,29 @@ def main():
                 "ORDER BY (category, product_id, scraped_at)"
             )
 
-        # 3. one_product_history() for a real (category, product_id) pair
-        #    must prune at least as hard as pruned_sum, since it constrains
-        #    two leading-prefix columns with equality instead of one
-        #    equality + one range.
         sample = ch_query(
             "SELECT category, product_id FROM observations_raw "
-            "WHERE category = 'electronics' LIMIT 1",
+            "WHERE category = {category:String} LIMIT 1",
+            params={"category": category},
             client=client,
         )
         if not sample:
             not_passed("could not find a sample (category, product_id) row to probe")
         sample_category, sample_product_id = sample[0]
-
-        history_rows = ch_query(
-            one_product_history(sample_category, int(sample_product_id)), client=client
+        expected_history = ch_query(
+            "SELECT scraped_at, price FROM observations_raw "
+            "WHERE category = {category:String} AND product_id = {product_id:UInt32}",
+            params={"category": sample_category, "product_id": sample_product_id},
+            client=client,
         )
-        if not history_rows:
-            not_passed(
-                f"one_product_history({sample_category!r}, {sample_product_id}) "
-                "returned no rows for a product known to exist"
-            )
-        if len(history_rows[0]) != 2:
-            not_passed(
-                "one_product_history() must select exactly two columns "
-                "(scraped_at, price)"
-            )
-
-        history_reads = ch_read_rows(
-            one_product_history(sample_category, int(sample_product_id)), client=client
+        history_rows, history_reads, _ = ch_profile_query(
+            one_product_history(sample_category, sample_product_id), client=client
         )
+        if Counter(history_rows) != Counter(expected_history):
+            not_passed("one_product_history() must return every (scraped_at, price) row for the requested product")
+        if any(a[0] > b[0] for a, b in zip(history_rows, history_rows[1:])):
+            not_passed("one_product_history() must return rows in scraped_at order")
+
         if history_reads >= full_reads:
             not_passed(
                 f"one_product_history() read {history_reads} rows, full scan read "

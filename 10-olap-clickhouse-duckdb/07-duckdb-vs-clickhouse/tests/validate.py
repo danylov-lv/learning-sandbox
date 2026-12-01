@@ -37,9 +37,11 @@ from harness.common import (  # noqa: E402
     duckdb_connect,
     guarded,
     load_ground_truth,
+    matches_count,
     not_passed,
     passed,
     time_it,
+    within_tolerance,
     write_baseline,
 )
 from src.bench import ch_answer, duck_answer  # noqa: E402
@@ -69,11 +71,11 @@ def _check_result(label, got, expected):
         except (TypeError, ValueError):
             not_passed(f"{label}()[{cat!r}] is not a (count, avg_price) pair: {got[cat]!r}")
 
-        if int(count) != exp_count:
+        if not matches_count(count, exp_count):
             not_passed(
                 f"{label}(): category={cat!r} count={count}, expected {exp_count} exactly"
             )
-        if abs(float(avg) - exp_avg) > AVG_TOLERANCE:
+        if not within_tolerance(avg, exp_avg, AVG_TOLERANCE):
             not_passed(
                 f"{label}(): category={cat!r} avg={avg}, expected {exp_avg} "
                 f"within {AVG_TOLERANCE}"
@@ -94,13 +96,13 @@ def _check_agreement(ch_result, duck_result):
     for cat in ch_categories:
         ch_count, ch_avg = ch_result[cat]
         duck_count, duck_avg = duck_result[cat]
-        if int(ch_count) != int(duck_count):
+        if not matches_count(ch_count, duck_count):
             not_passed(
                 f"engines disagree for category={cat!r}: ch count={ch_count}, "
                 f"duck count={duck_count} -- same underlying data should give an "
                 "exact count match"
             )
-        if abs(float(ch_avg) - float(duck_avg)) > AVG_TOLERANCE:
+        if not within_tolerance(ch_avg, float(duck_avg), AVG_TOLERANCE):
             not_passed(
                 f"engines disagree for category={cat!r}: ch avg={ch_avg}, "
                 f"duck avg={duck_avg}, expected agreement within {AVG_TOLERANCE}"

@@ -19,7 +19,7 @@ Implement all four functions in `src/windows.py`:
 
 1. **`prepare_events(spark, jsonl_dir)`** — the shared input: drop corrupt lines, deduplicate exact retry-storm repeats (whole-row `.distinct()`), no `http_status` filter here (each function below applies its own).
 2. **`top_n_per_source(spark, events_df, n)`** — a window-ranked leaderboard: top `n` offers per `source_id` by price descending (ties broken by `product_id` descending), `http_status == 200` rows only. Must use a window function — the validator's plan check requires it. Getting the *values* right for every one of the 20 sources, in the exact order `ground-truth.json` records, means picking the ranking function that actually matches how the ground truth was built; the docstring in `src/windows.py` spells out why `row_number()`, `rank()`, and `dense_rank()` are not interchangeable here.
-3. **`price_change_per_product(spark, events_df)`** — `lag()` over `partitionBy(product_id).orderBy(captured_at)`: each product's latest price against its previous snapshot, and the delta between them.
+3. **`price_change_per_product(spark, events_df)`** — `lag()` over `partitionBy(product_id).orderBy(captured_at)`: each product's latest price against its previous snapshot, and the delta between them. Events at the same timestamp remain distinct, and any order within that timestamp is accepted.
 4. **`window_vs_aggregate_plans(spark, events_df)`** — the same question ("max price per source") answered two ways: a windowed top-1 (reusing the shape from #2) and a plain `groupBy(source_id).agg(max(price))`. Return both plans so the validator (and you) can see exactly what each shape costs — a `Window` node plus a full shuffle-and-sort in one, `HashAggregate` with no window node in the other.
 
 Full docstrings with exact column-name and semantics contracts are in `src/windows.py`.
@@ -38,7 +38,7 @@ Fill in `NOTES.md`: the plan nodes you actually saw for each function, a few spo
 
 - `prepare_events` returns exactly the documented columns.
 - `top_n_per_source`'s plan contains a `Window` node, and its output matches `ground-truth.json`'s `top_n_per_source.by_source` exactly — same prices, same product_ids, same order, exactly `n` rows per source — for all 20 sources.
-- `price_change_per_product`'s output agrees with a reference the validator computes independently using only `groupBy`/`join` (no window function at all) — for every product, on every column, within a small float tolerance on price.
+- `price_change_per_product`'s output agrees with a reference the validator computes independently using `groupBy`/`join` (no window function at all) — for every product, including valid orderings of snapshots that share a timestamp.
 - `window_vs_aggregate_plans`'s `window_plan` contains a `Window` node and a shuffle/sort node (`Exchange` or `Sort`); its `aggregate_plan` contains no `Window` node; both formulations' per-source max prices agree with each other and with `ground-truth.json`.
 - `NOTES.md` has real content, not just the template.
 

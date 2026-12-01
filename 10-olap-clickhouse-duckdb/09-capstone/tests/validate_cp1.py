@@ -32,10 +32,13 @@ from harness.common import (  # noqa: E402
     ch_client,
     ch_command,
     ch_query,
+    check_daily_rollup,
+    check_incremental_rollup,
     guarded,
     load_ground_truth,
     not_passed,
     passed,
+    read_daily_rollup,
 )
 
 import build  # noqa: E402
@@ -75,23 +78,6 @@ def _stream_corpus(client, n_batches):
         )
 
 
-def _actual_rollup(client):
-    sql = build.rollup_query()
-    if not isinstance(sql, str) or not sql.strip():
-        not_passed("rollup_query() did not return a non-empty SQL string")
-    rows = ch_query(sql, client=client)
-    result = {}
-    for day, category, count, price_sum in rows:
-        key = f"{day}|{category}"
-        if key in result:
-            not_passed(
-                f"rollup_query() returned more than one row for key {key!r} -- "
-                "the partials were not fully collapsed"
-            )
-        result[key] = {"count": int(count), "price_sum": float(price_sum)}
-    return result
-
-
 @guarded
 def main():
     gt = load_ground_truth()
@@ -101,25 +87,9 @@ def main():
         _drop_all_t09(client)
 
         build.create_rollup(client)
-
-        for name in (LANDING_TABLE, TARGET_TABLE):
-            exists = ch_query(
-                "EXISTS TABLE {name:Identifier}", params={"name": name}, client=client
-            )
-            if not exists or not exists[0][0]:
-                not_passed(f"create_rollup() did not create table {name!r}")
-        exists_mv = ch_query(
-            "EXISTS TABLE {name:Identifier}", params={"name": MV_NAME}, client=client
+        check_incremental_rollup(
+            client, LANDING_TABLE, TARGET_TABLE, MV_NAME, build.rollup_query, PRICE_SUM_TOLERANCE
         )
-        if not exists_mv or not exists_mv[0][0]:
-            not_passed(f"create_rollup() did not create materialized view {MV_NAME!r}")
-
-        before = ch_query(f"SELECT count() FROM {LANDING_TABLE}", client=client)[0][0]
-        if before != 0:
-            not_passed(
-                f"{LANDING_TABLE} already had {before} rows right after create_rollup() -- "
-                "expected an empty landing table (no POPULATE, no pre-existing data)"
-            )
 
         _stream_corpus(client, N_BATCHES)
 
@@ -133,29 +103,11 @@ def main():
 
         # 1. Rollup (day, category) -> (count, price_sum).
         expected_daily = gt["daily_category"]
-        actual_daily = _actual_rollup(client)
-
-        expected_keys = set(expected_daily.keys())
-        actual_keys = set(actual_daily.keys())
-        if actual_keys != expected_keys:
-            missing = expected_keys - actual_keys
-            extra = actual_keys - expected_keys
-            detail = []
-            if missing:
-                detail.append(f"missing {len(missing)} e.g. {sorted(missing)[:5]}")
-            if extra:
-                detail.append(f"extra {len(extra)} e.g. {sorted(extra)[:5]}")
-            not_passed(f"rollup key set mismatch: {'; '.join(detail)}")
-
-        for key, exp in expected_daily.items():
-            got = actual_daily[key]
-            if got["count"] != exp["count"]:
-                not_passed(f"rollup key {key!r}: count={got['count']}, expected {exp['count']} exactly")
-            if abs(got["price_sum"] - exp["price_sum"]) > PRICE_SUM_TOLERANCE:
-                not_passed(
-                    f"rollup key {key!r}: price_sum={got['price_sum']}, expected "
-                    f"{exp['price_sum']} within {PRICE_SUM_TOLERANCE}"
-                )
+        check_daily_rollup(
+            read_daily_rollup(client, build.rollup_query(), TARGET_TABLE),
+            expected_daily,
+            PRICE_SUM_TOLERANCE,
+        )
 
         # 2. Grand total price sum.
         total = build.total_price_sum(client)

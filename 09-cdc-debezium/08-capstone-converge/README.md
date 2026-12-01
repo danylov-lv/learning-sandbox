@@ -56,7 +56,9 @@ lost updates, across a resumed run.
 **CP2 (chaos):** the same pipeline survives two injected crashes
 (`S08_CRASH_AFTER`, one mid-snapshot, one mid-burst), a mid-stream
 `ALTER TABLE shop.offers ADD COLUMN discount_pct` with the connector still
-running, and a burst that exercises the new column, converging exactly on
+running, and a burst that exercises the new column. The validator writes
+another burst while the connector is stopped and resumes it. The pipeline
+must converge on
 the same invariants CP1 checks -- now including `discount_pct` -- plus a
 `monitor.py` lag snapshot recorded somewhere in the middle of it.
 
@@ -95,7 +97,7 @@ crashes and a live schema change -- expect to iterate).
 - End-to-end CDC materialization: source -> Debezium -> Kafka -> mart, as
   one pipeline instead of four separate exercises
 - Exactly-once apply under a process crash: dedup key choice
-  (offset-pair vs. LSN) and why the Kafka offset commit sits outside the
+  (Kafka record identity versus WAL position) and why the offset commit sits outside the
   atomic unit
 - Additive schema evolution on a live connector: what changes on the wire,
   what a consumer must read defensively

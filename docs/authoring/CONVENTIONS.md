@@ -73,12 +73,12 @@ Every module gets unique, env-overridable host ports so multiple modules' `docke
 | 02-sql-optimization | Postgres | 54302 | `SANDBOX_02_PORT` |
 | 03-postgresql-writes-and-transactions | Postgres | 54321 | `SANDBOX_03_WRITES_PORT` |
 | 04-data-modeling | Postgres | 54303 | `SANDBOX_03_PORT` |
-| 05-storage-and-formats | MinIO (API / console) | 9301 / 9302 | `SANDBOX_04_MINIO_PORT` / `SANDBOX_04_MINIO_CONSOLE_PORT` |
-| 06-distributed-processing-spark | MinIO (API / console) | 9501 / 9502 | `SANDBOX_05_MINIO_PORT` / `SANDBOX_05_MINIO_CONSOLE_PORT` |
+| 05-storage-and-formats | SeaweedFS (S3 API) | 9301 | `SANDBOX_04_S3_PORT` |
+| 06-distributed-processing-spark | SeaweedFS (S3 API) | 9501 | `SANDBOX_05_S3_PORT` |
 | 06-distributed-processing-spark | Spark UI | 4040 | `SANDBOX_05_SPARK_UI_PORT` |
 | 07-pipelines-and-orchestration | Postgres | 54306 | `SANDBOX_06_PORT` |
 | 07-pipelines-and-orchestration | Airflow UI | 8306 | `SANDBOX_06_AIRFLOW_PORT` |
-| 07-pipelines-and-orchestration | MinIO (API / console) | 9601 / 9602 | `SANDBOX_06_MINIO_PORT` / `SANDBOX_06_MINIO_CONSOLE_PORT` |
+| 07-pipelines-and-orchestration | SeaweedFS (S3 API) | 9601 | `SANDBOX_06_S3_PORT` |
 | 08-streaming | Postgres | 54307 | `SANDBOX_07_PORT` |
 | 08-streaming | Redpanda (Kafka API) | 19092 | `SANDBOX_07_KAFKA_PORT` |
 | 08-streaming | Redpanda (Admin API) | 19644 | `SANDBOX_07_REDPANDA_ADMIN_PORT` |

@@ -33,37 +33,12 @@ TASK_ROOT = Path(__file__).resolve().parents[1]
 MODULE_ROOT = TASK_ROOT.parent
 sys.path.insert(0, str(MODULE_ROOT))
 
-from harness.common import load_ground_truth, not_passed, pg_connect  # noqa: E402
+from harness.common import LAKE_BUCKET, load_ground_truth, not_passed, pg_connect, s3_client  # noqa: E402
 
 AFFECTED_DAYS = ["2025-06-03", "2025-06-07", "2025-06-11"]
 MANIFEST_PATH = TASK_ROOT / "tests" / "midstate-manifest-local.json"
 
-LAKE_BUCKET = "lake-06"
 SILVER_PREFIX = "silver/prices"
-MINIO_ENDPOINT_CANDIDATES = ["http://localhost:9601", "http://127.0.0.1:9601"]
-MINIO_ACCESS_KEY = "sandbox"
-MINIO_SECRET_KEY = "sandbox123"
-
-
-def _s3_client():
-    import boto3
-    from botocore.config import Config
-
-    last_err = None
-    for endpoint in MINIO_ENDPOINT_CANDIDATES:
-        try:
-            client = boto3.client(
-                "s3",
-                endpoint_url=endpoint,
-                aws_access_key_id=MINIO_ACCESS_KEY,
-                aws_secret_access_key=MINIO_SECRET_KEY,
-                config=Config(signature_version="s3v4"),
-            )
-            client.list_buckets()
-            return client
-        except Exception as e:  # noqa: BLE001
-            last_err = e
-    not_passed(f"could not reach MinIO at any of {MINIO_ENDPOINT_CANDIDATES}: {last_err}")
 
 
 def _delete_silver_partition(s3, dt: str) -> int:
@@ -82,7 +57,7 @@ def main():
     gt = load_ground_truth()
     days = gt["days"]
     conn = pg_connect()
-    s3 = _s3_client()
+    s3 = s3_client()
 
     snapshot_core_count = {}
     snapshot_core_loaded_at = {}

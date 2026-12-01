@@ -111,8 +111,9 @@ GMV/order_count directly from the source tables and cross-checks them
 against your mart (this also fails if your GMV order-status filter doesn't
 match the one specified above); runs `dbt build` a second time and confirms
 `fct_order_line_items`'s row count is unchanged (proving the incremental
-model doesn't duplicate on rerun); and relies on `dbt build` itself having
-already gated all `dbt test` results passing.
+model doesn't duplicate on rerun); and verifies from the dbt build artifacts that the fact uses incremental
+materialization with a unique key and the required kinds of generic tests
+actually ran and passed.
 
 ## Estimated evenings
 

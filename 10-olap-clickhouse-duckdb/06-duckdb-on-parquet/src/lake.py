@@ -75,12 +75,9 @@ def one_category_files(con, category: str) -> list:
     with it directly (no untrusted input here) or bind it as a query
     parameter -- either works with DuckDB's Python API.
 
-    Return the list/set of distinct file path strings observed. The
-    validator asserts this returns EXACTLY ONE path, and that the path
-    contains `category=<the category>` -- proof DuckDB pruned the other 7
-    partitions instead of scanning the whole lake. If you get back more than
-    one file, you likely filtered on something other than the partition
-    column, or didn't pass `hive_partitioning=true`.
+    Return the distinct file paths for the matching rows. The validator
+    checks the returned path and uses DuckDB's profile to verify that the
+    query actually pruned the full lake glob to a single file.
     """
     raise NotImplementedError
 

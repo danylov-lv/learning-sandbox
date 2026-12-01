@@ -89,7 +89,7 @@ def bootstrap_parquet_slice(spark, jsonl_dir: Path, out_dir: Path) -> int:
 
     This is a one-time bootstrap so tasks 3 and 4 have something to compare
     against a JSONL scan — it is not the final lake (task 06 does that
-    properly, partitioned, on MinIO).
+    properly, partitioned, on S3-compatible storage).
 
     Args:
         spark: live SparkSession.

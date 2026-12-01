@@ -9,7 +9,7 @@ MSYS_NO_PATHCONV=1 docker compose exec spark /opt/spark/bin/spark-submit \
   --driver-memory 6g \
   --conf spark.jars.ivy=/opt/spark-ivy \
   --packages org.apache.hadoop:hadoop-aws:3.3.4,com.amazonaws:aws-java-sdk-bundle:1.12.262 \
-  --conf spark.hadoop.fs.s3a.endpoint=http://minio:9000 \
+  --conf spark.hadoop.fs.s3a.endpoint=http://s3:9000 \
   --conf spark.hadoop.fs.s3a.path.style.access=true \
   --conf spark.hadoop.fs.s3a.access.key=sandbox \
   --conf spark.hadoop.fs.s3a.secret.key=sandbox123 \

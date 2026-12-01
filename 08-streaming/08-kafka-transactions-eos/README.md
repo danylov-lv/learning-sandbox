@@ -128,23 +128,16 @@ Run `uv run python tests/validate.py` from this task's directory. It:
 - Resets `s07.t08.*` topics, creates `s07.t08.price-updates` and
   `s07.t08.enriched` (6 partitions each), and produces the **full** corpus
   (200,000 events) onto the input topic.
-- Runs your processor with `S07_CRASH_AFTER=70000` -- expects a nonzero
-  exit (the crash hook firing mid-transaction), tolerated.
-- Runs your processor again with no crash env, until it exits 0 (caught
-  up), generous timeout (~300s).
-- Drains `s07.t08.enriched` with an explicit `isolation.level=read_committed`
-  consumer, from the beginning of every partition, until idle -- this is
-  the read that PROVES exactly-once: a `read_committed` reader never
-  surfaces records from an aborted transaction, no matter how many were
-  physically written to the log before the crash.
-- Asserts: total records read equals `total_events`, and the set of `seq`
-  values read equals exactly `{0, ..., total_events - 1}` -- no gaps
-  (nothing lost across the crash) and no repeats (nothing double-produced
-  across the crash). Also spot-checks a handful of records' derived field.
-- A duplicate `seq` is called out explicitly as aborted-transaction
-  records leaking through or being committed twice -- check
-  `send_offsets_to_transaction` and that you're really reading with
-  `read_committed`, not the default `read_uncommitted`.
+- Runs your processor with `S07_CRASH_AFTER=70000`. The validator flushes
+  the pending output immediately before the supplied crash hook exits. It
+  checks that the in-flight records are visible only under
+  `read_uncommitted`, and that committed output matches the broker's
+  committed input offsets. Each committed output batch must send its input
+  offsets through the same producer transaction.
+- Restarts the processor, checks the group committed the full input, and
+  reads the output under `read_committed`. The interrupted transaction
+  stays invisible. Each input sequence appears exactly once with its
+  original key and fields and a derived field.
 
 Fails gracefully (`NOT PASSED: <reason>`, exit 1, no traceback) if the
 stack is down, the processor script is missing, the crash run exits 0,

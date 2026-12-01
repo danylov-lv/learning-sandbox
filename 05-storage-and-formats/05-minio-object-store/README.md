@@ -1,8 +1,8 @@
-# 05 — MinIO Object Store
+# 05 — S3 Object Storage
 
 ## Backstory
 
-The lake from task 04 lives on the single box you've been generating data on. That was fine for a side project; it is not fine for a team. Analysts on other machines can't reach `data/lake/`, there's no redundancy, and "just rsync it somewhere" is not a storage strategy. The plan is to move the lake onto an S3-compatible object store — MinIO here, but the same API as real S3 — so any machine with credentials and a network path can read it.
+The lake from task 04 lives on the single box you've been generating data on. That was fine for a side project; it is not fine for a team. Analysts on other machines can't reach `data/lake/`, there's no redundancy, and "just rsync it somewhere" is not a storage strategy. The plan is to move the lake onto an S3-compatible object store (SeaweedFS in this module) so any machine with credentials and a network path can read it.
 
 Object storage is not a networked filesystem, and treating it like one is where people get burned. There are no directories: `lake/month=2025-01/part-0.parquet` is one flat key, and "listing a directory" is actually a paginated `LIST` call capped at 1000 keys per page, walked page by page. There is no atomic rename: uploading a file means writing a new key, full stop. And every operation — every `PUT`, every `LIST` page, every `GET` — is a network round trip with its own latency, not a syscall. A dataset that was one `os.walk()` away from being enumerable on local disk becomes hundreds or thousands of individual HTTP requests once it's in a bucket, and how you write and read it now matters for a completely different reason than it did on local disk.
 
@@ -12,7 +12,7 @@ You already have two shapes of the same dataset from task 04: `data/lake/` (18 m
 
 - `data/lake/` and `data/lake-trap/` from task 04, read-only.
 - `data/ground-truth.json` from the module generator.
-- MinIO running with the `price-lake` bucket from the [module setup](../README.md#start-minio-for-tasks-05-and-06). The default S3 API is `http://localhost:9301` and the console is `http://localhost:9302` (`sandbox` / `sandbox123`). Endpoint and credentials are also available via `harness.common` (`minio_endpoint()`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_BUCKET`).
+- The `price-lake` bucket in the S3-compatible store from the [module setup](../README.md#start-object-storage-for-tasks-05-and-06). The endpoint, credentials, and bucket name are available via `harness.common` (`s3_endpoint()`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_BUCKET`).
 - `tests/bench.py` — uploads both dataset trees via your code, then measures LIST enumeration cost with at most 100 keys per page, and query wall time against the bucket, local disk, and the small-files trap. The fixed page size lets you observe multiple pages even on the smaller dataset. Writes `05-minio-object-store/results-local.json`.
 - `tests/validate.py` — the validator.
 

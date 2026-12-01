@@ -9,11 +9,15 @@ actually need them.
 """
 
 import json
+import math
+import re
 import os
 import sys
 import time
 import uuid
+from numbers import Integral
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 MODULE_ROOT = Path(__file__).resolve().parents[1]
 DATA_DIR = MODULE_ROOT / "data"
@@ -70,6 +74,15 @@ def _last_line(text):
     say WHY a run failed without leaking a full traceback/stack dump."""
     lines = [ln for ln in (text or "").splitlines() if ln.strip()]
     return lines[-1] if lines else "(no output)"
+
+
+def matches_count(value, expected):
+    return isinstance(value, Integral) and not isinstance(value, bool) and value == expected
+
+
+def within_tolerance(value, expected, tolerance):
+    value = float(value)
+    return math.isfinite(value) and abs(value - expected) <= tolerance
 
 
 def _host():
@@ -136,8 +149,10 @@ def ch_command(sql, client=None):
             client.close()
 
 
-def ch_read_rows(sql, params=None, client=None):
-    """Run `sql`, then report how many rows ClickHouse actually READ off disk
+def ch_profile_query(sql, params=None, client=None):
+    """Execute SQL and return its rows, read count, and table names from query_log.
+
+    The read count reports how many rows ClickHouse processed
     to answer it — the structural primary-index / part-pruning signal the
     MergeTree tasks grade against.
 
@@ -155,30 +170,127 @@ def ch_read_rows(sql, params=None, client=None):
         total_rows`) to PROVE the sparse index did its job. This is a
         structural check — it does not depend on wall-clock timing.
 
-    Returns the int `read_rows`. NOT PASSED if the query_log row can't be
+    NOT PASSED if the query_log row can't be
     found (e.g. logging disabled).
     """
     own = client is None
     client = client or ch_client()
     try:
         qid = f"s09-{uuid.uuid4()}"
-        if params:
-            client.query(sql, parameters=params, settings={"query_id": qid})
-        else:
-            client.query(sql, settings={"query_id": qid})
+        result = client.query(sql, parameters=params, settings={"query_id": qid})
         client.command("SYSTEM FLUSH LOGS")
         rows = client.query(
-            "SELECT read_rows FROM system.query_log "
+            "SELECT read_rows, tables FROM system.query_log "
             "WHERE query_id = {qid:String} AND type = 'QueryFinish' "
             "ORDER BY event_time_microseconds DESC LIMIT 1",
             parameters={"qid": qid},
         ).result_rows
         if not rows:
             not_passed(f"no system.query_log entry for query_id {qid} (is query logging on?)")
-        return int(rows[0][0])
+        read_rows, tables = rows[0]
+        return result.result_rows, int(read_rows), set(tables)
     finally:
         if own:
             client.close()
+
+
+def ch_read_rows(sql, params=None, client=None):
+    return ch_profile_query(sql, params=params, client=client)[1]
+
+
+def ch_table_metadata(client, table):
+    columns = ("engine", "engine_full", "sorting_key", "dependencies_table", "create_table_query")
+    rows = ch_query(
+        f"SELECT {', '.join(columns)} FROM system.tables "
+        "WHERE database = currentDatabase() AND name = {table:String}",
+        params={"table": table},
+        client=client,
+    )
+    if not rows:
+        not_passed(f"required ClickHouse object {table!r} was not created")
+    return dict(zip(columns, rows[0]))
+
+
+def ch_sorting_columns(metadata):
+    return tuple(column.strip().strip("`") for column in metadata["sorting_key"].split(","))
+
+
+def read_daily_rollup(client, sql, target):
+    if not isinstance(sql, str) or not sql.strip():
+        not_passed("rollup query must return a non-empty SQL string")
+    rows, _, tables = ch_profile_query(sql, client=client)
+    if tables != {f"{client.database}.{target}"}:
+        not_passed(f"rollup query must read from {target}, read tables: {sorted(tables)}")
+    result = {}
+    for day, category, count, price_sum in rows:
+        key = f"{day}|{category}"
+        if key in result:
+            not_passed(f"rollup query returned more than one row for key {key!r}")
+        result[key] = {"count": count, "price_sum": price_sum}
+    return result
+
+
+def check_daily_rollup(actual, expected, price_tolerance):
+    if actual.keys() != expected.keys():
+        missing = sorted(expected.keys() - actual.keys())
+        extra = sorted(actual.keys() - expected.keys())
+        not_passed(f"rollup key set mismatch: missing {len(missing)} ({missing[:5]}), extra {len(extra)} ({extra[:5]})")
+    for key, exp in expected.items():
+        got = actual[key]
+        if not matches_count(got["count"], exp["count"]):
+            not_passed(f"rollup key {key!r}: count={got['count']}, expected {exp['count']} exactly")
+        if not within_tolerance(got["price_sum"], exp["price_sum"], price_tolerance):
+            not_passed(f"rollup key {key!r}: price_sum={got['price_sum']}, expected {exp['price_sum']} within {price_tolerance}")
+
+
+def check_incremental_rollup(client, landing, target, view, rollup_query, price_tolerance):
+    source_meta = ch_table_metadata(client, landing)
+    target_meta = ch_table_metadata(client, target)
+    view_meta = ch_table_metadata(client, view)
+    if source_meta["engine"] != "MergeTree":
+        not_passed(f"{landing} must use MergeTree")
+    if target_meta["engine"] not in {"SummingMergeTree", "AggregatingMergeTree"}:
+        not_passed(f"{target} must use SummingMergeTree or AggregatingMergeTree")
+    if ch_sorting_columns(target_meta) != ("day", "category"):
+        not_passed(f"{target} must be ordered by (day, category)")
+    if view_meta["engine"] != "MaterializedView" or view not in source_meta["dependencies_table"]:
+        not_passed(f"{view} must be a materialized view triggered by inserts into {landing}")
+
+    ddl = view_meta["create_table_query"].replace("`", "").replace('"', "")
+    destination = re.search(r"\bTO\s+([\w.]+)", ddl)
+    if not destination or destination[1] not in {target, f"{client.database}.{target}"}:
+        not_passed(f"{view} must write directly to {target}")
+
+    for table in (landing, target):
+        if ch_query(f"SELECT count() FROM {table}", client=client)[0][0]:
+            not_passed(f"{table} must be empty before the first insert")
+
+    client.command(f"SYSTEM STOP MERGES {target}")
+    try:
+        client.command(
+            f"INSERT INTO {landing} (observation_id, product_id, seller_id, category, "
+            "currency, price, in_stock, scraped_at) VALUES "
+            "(1, 1, 1, 'toys', 'USD', 10.00, 1, '2025-05-01 08:00:00')"
+        )
+        first_batch = {"2025-05-01|toys": {"count": 1, "price_sum": 10.00}}
+        check_daily_rollup(read_daily_rollup(client, rollup_query(), target), first_batch, price_tolerance)
+
+        client.command(
+            f"INSERT INTO {landing} (observation_id, product_id, seller_id, category, "
+            "currency, price, in_stock, scraped_at) VALUES "
+            "(2, 2, 1, 'toys', 'USD', 5.25, 0, '2025-05-01 10:00:00'),"
+            "(3, 3, 1, 'electronics', 'USD', 30.50, 1, '2025-05-01 12:00:00')"
+        )
+        second_batch = {
+            "2025-05-01|toys": {"count": 2, "price_sum": 15.25},
+            "2025-05-01|electronics": {"count": 1, "price_sum": 30.50},
+        }
+        check_daily_rollup(read_daily_rollup(client, rollup_query(), target), second_batch, price_tolerance)
+
+        client.command(f"TRUNCATE TABLE {landing}")
+        client.command(f"TRUNCATE TABLE {target}")
+    finally:
+        client.command(f"SYSTEM START MERGES {target}")
 
 
 # --------------------------------------------------------------------------
@@ -223,6 +335,42 @@ def parquet_glob():
     `.../data/parquet/**/*.parquet`. Feed to DuckDB's read_parquet(...,
     hive_partitioning=true) so the `category` partition column is exposed."""
     return str(PARQUET_DIR / "**" / "*.parquet")
+
+
+def _parquet_scans(node):
+    info = node.get("extra_info", {})
+    if "Total Files Read" in info or "Scanning Files" in info:
+        yield info
+    for child in node.get("children", []):
+        yield from _parquet_scans(child)
+
+
+def check_category_pruning(con, one_category_files, category):
+    expected_files = {path.resolve() for path in (PARQUET_DIR / f"category={category}").glob("*.parquet")}
+    all_files = list(PARQUET_DIR.glob("category=*/*.parquet"))
+    with TemporaryDirectory() as temp:
+        profile = Path(temp) / "pruning.json"
+        output = profile.as_posix().replace("'", "''")
+        con.execute("SET enable_profiling = 'json'")
+        con.execute(f"SET profiling_output = '{output}'")
+        try:
+            files = list(one_category_files(con, category))
+        finally:
+            con.execute("PRAGMA disable_profiling")
+            con.execute("RESET profiling_output")
+        if not profile.exists():
+            not_passed("one_category_files() did not execute a profiled DuckDB query on the supplied connection")
+        scans = list(_parquet_scans(json.loads(profile.read_text(encoding="utf-8"))))
+
+    if len(expected_files) != 1 or len(files) != 1 or Path(files[0]).resolve() not in expected_files:
+        not_passed(f"one_category_files({category!r}) must return the lake's single file for that category, got {files}")
+
+    if len(scans) != 1 or scans[0].get("Total Files Read") != "1":
+        not_passed(f"one_category_files({category!r}) must scan exactly one Parquet file, profile: {scans}")
+    fraction = str(scans[0].get("Scanning Files", "")).replace(" ", "")
+    if fraction != f"1/{len(all_files)}":
+        not_passed(f"one_category_files({category!r}) must prune the full lake glob, profile: {scans}")
+    return files[0]
 
 
 # --------------------------------------------------------------------------

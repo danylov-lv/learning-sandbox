@@ -1,37 +1,13 @@
-"""CP2 validator for 10-capstone-streaming-pipeline: chaos consistency.
-
-Same setup as CP1 (reset topics, produce full corpus, drop all four
-tables), then puts the pipeline through TWO distinct failure modes before
-checking the exact same aggregate invariants CP1 does:
-
-  (a) An injected mid-stream crash (S07_CRASH_AFTER) -- nonzero exit
-      expected and tolerated, same crash hook as task 04/06.
-  (b) A forced rebalance -- TWO src/pipeline.py instances launched
-      CONCURRENTLY in the same consumer group. The second one joining
-      forces redpanda to rebalance partitions between them mid-stream.
-      Both must eventually exit 0.
-  (c) A final single clean run, to guarantee full completion regardless
-      of how the rebalance happened to split partitions between the two
-      concurrent instances.
-  (d) src/monitor.py run once, checked for a lag snapshot row with
-      lag >= 0 -- proof lag monitoring survives all of the above too.
-
-Correctness is judged ONLY on the final aggregate state (via
-validate_cp1.verify_all_tables) -- not on any particular partition split
-or timing, which is inherently nondeterministic. A category cnt that comes
-out too HIGH is called out explicitly as a broken exactly-once path (the
-crash or the rebalance caused a redelivered message to be double-applied).
-
-Run from this task's directory:
-
-    uv run python tests/validate_cp2.py
-"""
+"""Verify crash recovery, observed group reassignment, and lag against the broker."""
 
 from __future__ import annotations
 
 import os
 import subprocess
 import sys
+import tempfile
+import time
+from contextlib import ExitStack
 from pathlib import Path
 
 TASK_ROOT = Path(__file__).resolve().parents[1]
@@ -39,10 +15,21 @@ MODULE_ROOT = TASK_ROOT.parent
 sys.path.insert(0, str(MODULE_ROOT))
 sys.path.insert(0, str(TASK_ROOT / "tests"))
 
-from harness.common import guarded, not_passed, passed, pg_connect  # noqa: E402
+from confluent_kafka import KafkaError, KafkaException
+from harness.common import (  # noqa: E402
+    admin_client,
+    committed_offsets,
+    end_offsets,
+    guarded,
+    not_passed,
+    passed,
+    pg_connect,
+)
 from validate_cp1 import (  # noqa: E402
+    TOPIC,
     drop_result_tables,
-    produce_full_corpus,
+    prepare_corpus,
+    publish,
     run_pipeline,
     verify_all_tables,
 )
@@ -50,7 +37,9 @@ from validate_cp1 import (  # noqa: E402
 PIPELINE_SCRIPT = TASK_ROOT / "src" / "pipeline.py"
 MONITOR_SCRIPT = TASK_ROOT / "src" / "monitor.py"
 
+GROUP_ID = "t10-pipeline"
 CRASH_AFTER = 60000
+REBALANCE_OBSERVATION_TIMEOUT = 45
 CRASH_RUN_TIMEOUT = 300
 REBALANCE_RUN_TIMEOUT = 900
 FINAL_RUN_TIMEOUT = 600
@@ -62,40 +51,96 @@ def _last_line(text):
     return lines[-1] if lines else "(no output)"
 
 
-def _launch_pipeline():
+def _launch_pipeline(output):
     env = os.environ.copy()
     env.pop("S07_CRASH_AFTER", None)
     return subprocess.Popen(
-        ["uv", "run", "python", str(PIPELINE_SCRIPT)],
-        cwd=str(TASK_ROOT),
+        [sys.executable, str(PIPELINE_SCRIPT)],
+        cwd=TASK_ROOT,
         env=env,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
+        stdout=output,
+        stderr=subprocess.STDOUT,
     )
 
 
-def run_concurrent_pair(timeout):
-    """Launch two pipeline.py instances at (almost) the same time, in the
-    same consumer group -- the second one joining forces a rebalance.
-    Returns a list of (returncode, stdout, stderr) once BOTH have exited,
-    or None if either did not exit within `timeout` seconds."""
-    p1 = _launch_pipeline()
-    p2 = _launch_pipeline()
-
-    results = [None, None]
-    procs = [p1, p2]
+def _group_assignments(admin):
     try:
-        for i, p in enumerate(procs):
-            out, err = p.communicate(timeout=timeout)
-            results[i] = (p.returncode, out, err)
-        return results
-    except subprocess.TimeoutExpired:
-        for p in procs:
-            if p.poll() is None:
-                p.kill()
-                p.communicate()
-        return None
+        description = admin.describe_consumer_groups([GROUP_ID], request_timeout=5)[GROUP_ID].result()
+    except KafkaException as exc:
+        if exc.args[0].code() != KafkaError.GROUP_ID_NOT_FOUND:
+            raise
+        return {}
+    if description.state.name != "STABLE":
+        return {}
+    return {
+        member.member_id: {tp.partition for tp in member.assignment.topic_partitions if tp.topic == TOPIC}
+        for member in description.members
+    }
+
+
+def _wait_for_assignments(admin, processes, partitions):
+    deadline = time.monotonic() + REBALANCE_OBSERVATION_TIMEOUT
+    while time.monotonic() < deadline and all(process.poll() is None for process in processes):
+        assignments = _group_assignments(admin)
+        if (
+            len(assignments) == len(processes)
+            and all(assignments.values())
+            and set.union(*assignments.values()) == partitions
+            and sum(map(len, assignments.values())) == len(partitions)
+        ):
+            return assignments
+        time.sleep(0.25)
+    not_passed(f"never observed {len(processes)} pipeline member(s) owning disjoint partitions covering the topic")
+
+
+def _verify_concurrent_progress(admin, processes, before, assignments, deadline):
+    while time.monotonic() < deadline and all(process.poll() is None for process in processes):
+        offsets = committed_offsets(GROUP_ID, TOPIC)
+        advanced = {p for p, offset in offsets.items() if offset > before.get(p, -1)}
+        if all(owned & advanced for owned in assignments.values()) and _group_assignments(admin) == assignments:
+            if all(process.poll() is None for process in processes):
+                return
+        time.sleep(0.25)
+    not_passed("did not observe both assigned members committing new work while active")
+
+
+def run_concurrent_pair(remaining, timeout):
+    admin = admin_client()
+    initial_ends = end_offsets(TOPIC)
+    partitions = set(initial_ends)
+    processes = []
+    deadline = time.monotonic() + timeout
+    with ExitStack() as stack:
+        outputs = [stack.enter_context(tempfile.TemporaryFile(mode="w+b")) for _ in range(2)]
+        try:
+            processes.append(_launch_pipeline(outputs[0]))
+            _wait_for_assignments(admin, processes, partitions)
+            commits = committed_offsets(GROUP_ID, TOPIC)
+            if all(commits.get(p, -1) >= end for p, end in initial_ends.items()):
+                not_passed("first member drained the initial batch before the rebalance started")
+            processes.append(_launch_pipeline(outputs[1]))
+            assignments = _wait_for_assignments(admin, processes, partitions)
+            before = committed_offsets(GROUP_ID, TOPIC)
+            publish(remaining)
+            _verify_concurrent_progress(admin, processes, before, assignments, deadline)
+            for index, (proc, output) in enumerate(zip(processes, outputs), start=1):
+                try:
+                    proc.wait(timeout=max(0, deadline - time.monotonic()))
+                except subprocess.TimeoutExpired:
+                    not_passed("both pipeline members must finish within the rebalance run timeout")
+                if proc.returncode != 0:
+                    output.seek(0)
+                    detail = _last_line(output.read().decode(errors="replace"))
+                    not_passed(f"concurrent instance #{index} exited {proc.returncode}: {detail}")
+
+            after = committed_offsets(GROUP_ID, TOPIC)
+            if after != end_offsets(TOPIC):
+                not_passed("the concurrent pair did not commit through the end of all partitions")
+        finally:
+            for process in processes:
+                if process.poll() is None:
+                    process.kill()
+                    process.wait()
 
 
 def run_monitor(timeout=MONITOR_TIMEOUT):
@@ -140,7 +185,11 @@ def main():
     if not MONITOR_SCRIPT.exists():
         not_passed(f"src/monitor.py not found at {MONITOR_SCRIPT}")
 
-    gt = produce_full_corpus()
+    gt, latest, events = prepare_corpus()
+    split_at = min(CRASH_AFTER + CRASH_AFTER // 2, len(events) - 1)
+    if split_at <= CRASH_AFTER:
+        not_passed(f"the rebalance scenario needs more than {CRASH_AFTER + 1} events")
+    publish(events[:split_at])
 
     conn = pg_connect()
     try:
@@ -151,34 +200,22 @@ def main():
     finally:
         conn.close()
 
-    # --- (a) injected mid-stream crash. Nonzero exit expected and tolerated.
-    r_crash = run_pipeline({"S07_CRASH_AFTER": str(CRASH_AFTER)}, CRASH_RUN_TIMEOUT)
-    if r_crash is None:
-        not_passed(f"crash run (S07_CRASH_AFTER={CRASH_AFTER}) did not exit within {CRASH_RUN_TIMEOUT}s")
-    if r_crash.returncode == 0:
-        not_passed(
-            f"crash run (S07_CRASH_AFTER={CRASH_AFTER}) exited 0 -- expected a nonzero exit from "
-            f"the injected os._exit(1) crash hook; is pipeline.py calling _maybe_crash? "
-            f"{_last_line(r_crash.stderr or r_crash.stdout)}"
-        )
+    crash = run_pipeline({"S07_CRASH_AFTER": str(CRASH_AFTER)}, CRASH_RUN_TIMEOUT)
+    marker = f"[crash-hook] hard-exiting after {CRASH_AFTER} messages"
+    if crash is None:
+        not_passed("the crash run timed out")
+    if crash.returncode != 1 or marker not in crash.stderr.splitlines():
+        not_passed(f"the injected crash hook did not fire: {_last_line(crash.stderr or crash.stdout)}")
+    with pg_connect() as conn:
+        seen = conn.execute("SELECT count(*) FROM ops.t10_seen").fetchone()[0]
+    if seen != CRASH_AFTER:
+        not_passed(f"expected {CRASH_AFTER} durable events before the crash, found {seen}")
+    commits = committed_offsets(GROUP_ID, TOPIC)
+    committed_count = sum(max(0, offset) for offset in commits.values())
+    if not 0 < committed_count < seen:
+        not_passed(f"expected a committed cursor behind the crash point, found {committed_count} committed events")
 
-    # --- (b) two concurrent instances, same group -> forced rebalance.
-    pair = run_concurrent_pair(REBALANCE_RUN_TIMEOUT)
-    if pair is None:
-        not_passed(
-            f"the two concurrent pipeline.py instances did not both exit within "
-            f"{REBALANCE_RUN_TIMEOUT}s -- did a rebalance leave one of them stuck?"
-        )
-    for i, (rc, out, err) in enumerate(pair, start=1):
-        if rc != 0:
-            not_passed(
-                f"concurrent instance #{i} exited {rc} -- {_last_line(err or out)}. Two instances in "
-                "the same consumer group must both reach idle-exit cleanly despite the rebalance "
-                "triggered when the second one joined."
-            )
-
-    # --- (c) final single clean run, to guarantee completion regardless of
-    # how the rebalance happened to split partitions between (b)'s pair.
+    run_concurrent_pair(events[split_at:], REBALANCE_RUN_TIMEOUT)
     r_final = run_pipeline({}, FINAL_RUN_TIMEOUT)
     if r_final is None:
         not_passed(f"final clean run did not exit within {FINAL_RUN_TIMEOUT}s")
@@ -197,10 +234,16 @@ def main():
         snapshot_rows, snapshot_err = fetch_latest_snapshot(conn)
         if snapshot_err:
             not_passed(snapshot_err)
-        if any(row[3] < 0 for row in snapshot_rows):
-            not_passed(f"lag snapshot has a negative lag value: {snapshot_rows}")
+        ends = end_offsets(TOPIC)
+        committed = committed_offsets(GROUP_ID, TOPIC)
+        expected = {
+            (part, high, committed.get(part, -1), max(0, high - max(0, committed.get(part, -1))))
+            for part, high in ends.items()
+        }
+        if len(snapshot_rows) != len(expected) or set(snapshot_rows) != expected:
+            not_passed(f"lag snapshot {snapshot_rows} differs from broker offsets: {sorted(expected)}")
 
-        failures = verify_all_tables(conn, gt)
+        failures = verify_all_tables(conn, gt, latest)
     finally:
         conn.close()
 
@@ -214,7 +257,7 @@ def main():
     passed(
         "aggregate state matches ground truth exactly after an injected crash, a forced rebalance "
         "between two concurrent instances, and a final clean run; lag snapshot recorded with "
-        f"{len(snapshot_rows)} partition row(s), all lag >= 0"
+        f"{len(snapshot_rows)} partition row(s) checked against the broker"
     )
 
 

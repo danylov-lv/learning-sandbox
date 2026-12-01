@@ -21,7 +21,7 @@ Checks, for every day in data/ground-truth.json's "days" list:
      GT's parseable_records (which still includes invalid/duplicate lines
      the earlier pipeline stages already dropped). See
      .authoring/notes-tasks-10-bonus.md for the full reasoning.
-  5. ops.load_audit has at least one row for that dt whose status does not
+  5. ops.load_audit has at least one t10_capstone row for that dt whose status does not
      look like a failure (case-insensitive, does not contain "fail" or
      "error"). This validator does not assume an exact status vocabulary
      from tasks 01-07 — only that a failure is spelled recognizably.
@@ -42,45 +42,20 @@ MODULE_ROOT = TASK_ROOT.parent
 sys.path.insert(0, str(MODULE_ROOT))
 
 from harness.common import (  # noqa: E402
+    LAKE_BUCKET,
     guarded,
     load_ground_truth,
     not_passed,
     passed,
     pg_connect,
+    s3_client,
 )
 
+CAPSTONE_DAG_ID = "t10_capstone"
 PRICE_SUM_TOL = 0.02
 MART_NUM_TOL = 0.02
 
-MINIO_ENDPOINT_CANDIDATES = [
-    "http://localhost:9601",
-    "http://127.0.0.1:9601",
-]
-MINIO_ACCESS_KEY = "sandbox"
-MINIO_SECRET_KEY = "sandbox123"
-LAKE_BUCKET = "lake-06"
 SILVER_PREFIX = "silver/prices"
-
-
-def _s3_client():
-    import boto3
-    from botocore.config import Config
-
-    last_err = None
-    for endpoint in MINIO_ENDPOINT_CANDIDATES:
-        try:
-            client = boto3.client(
-                "s3",
-                endpoint_url=endpoint,
-                aws_access_key_id=MINIO_ACCESS_KEY,
-                aws_secret_access_key=MINIO_SECRET_KEY,
-                config=Config(signature_version="s3v4"),
-            )
-            client.list_buckets()
-            return client
-        except Exception as e:  # noqa: BLE001
-            last_err = e
-    not_passed(f"could not reach MinIO at any of {MINIO_ENDPOINT_CANDIDATES}: {last_err}")
 
 
 def _silver_partition_row_count(s3, dt: str) -> int:
@@ -204,12 +179,12 @@ def verify_days(gt, conn, s3, days):
                 )
 
             cur.execute(
-                "SELECT status FROM ops.load_audit WHERE dt = %s",
-                (dt,),
+                "SELECT status FROM ops.load_audit WHERE dag_id = %s AND dt = %s",
+                (CAPSTONE_DAG_ID, dt),
             )
             audit_rows = cur.fetchall()
             if not audit_rows:
-                failures.append(f"{dt}: no ops.load_audit rows found")
+                failures.append(f"{dt}: no t10_capstone audit rows found")
             else:
                 statuses = [str(r[0]).lower() for r in audit_rows]
                 if all(("fail" in s or "error" in s) for s in statuses):
@@ -224,7 +199,7 @@ def main():
     days = gt["days"]
 
     conn = pg_connect()
-    s3 = _s3_client()
+    s3 = s3_client()
 
     failures = verify_days(gt, conn, s3, days)
 

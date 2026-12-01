@@ -4,13 +4,13 @@ Concrete shape for `upload()`:
 
 1. Build the S3 client once, outside the concurrent part, using
    `boto3.client("s3", endpoint_url=..., aws_access_key_id=..., aws_secret_access_key=..., region_name="us-east-1")`.
-   `endpoint_url` comes from `harness.common.minio_endpoint()` (it already
+   `endpoint_url` comes from `harness.common.s3_endpoint()` (it already
    includes the `http://` scheme, unlike `pyarrow.fs.S3FileSystem`'s
    `endpoint_override`, which wants the host:port without a scheme — that
    distinction matters if you ever mix boto3 and pyarrow S3 code, though
    this task only asks you to write with boto3). Credentials are
-   `harness.common.S3_ACCESS_KEY` / `S3_SECRET_KEY`. `region_name` can be
-   anything non-empty; MinIO ignores it but boto3 wants it set.
+   `harness.common.S3_ACCESS_KEY` / `S3_SECRET_KEY`. Use `us-east-1` as
+   shown above.
 
 2. Walk `local_dir` with `Path(local_dir).rglob("*")`, filter to files only
    (skip directories), and for each file compute its key as

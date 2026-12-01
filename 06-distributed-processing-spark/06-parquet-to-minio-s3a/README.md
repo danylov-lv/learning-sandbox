@@ -1,15 +1,15 @@
-# 06 — Parquet to MinIO (s3a)
+# 06 — Parquet to S3-compatible Storage (s3a)
 
 ## Backstory
 
-Module 05 built the lake layout theory against local files: partitioned Parquet, sane compression, a directory structure a query engine can prune. Now that theory has to survive contact with a real object store. PriceWatch's actual lake lives in S3-compatible storage (MinIO here, S3 in production), reached from Spark through the `s3a://` filesystem connector, and object stores are not filesystems — there's no cheap atomic rename, "directories" are a naming convention over flat keys, and a naive write can leave you with hundreds of tiny files where you expected one per partition.
+Module 05 built the lake layout theory against local files: partitioned Parquet, sane compression, a directory structure a query engine can prune. Now that theory has to survive contact with a real object store. PriceWatch's actual lake lives in S3-compatible storage (SeaweedFS here, S3 in production), reached from Spark through the `s3a://` filesystem connector, and object stores are not filesystems — there's no cheap atomic rename, "directories" are a naming convention over flat keys, and a naive write can leave you with hundreds of tiny files where you expected one per partition.
 
 Your first attempt will probably do exactly that: `partitionBy("month")` with whatever partition count the read happened to produce, and you'll get a spray of small files scattered across each month's prefix. Then you'll fix it with a single, deliberate `repartition` before the write. And once the lake is written, you need to prove reading it back with a month filter actually *prunes* — that a query for one month touches one month's directory, not all eighteen.
 
 ## What's given
 
 - `data/raw-events/*.jsonl` and `data/ground-truth.json` (same dataset as tasks 01-05).
-- MinIO, already running as part of this module's `docker compose up`, bucket `price-lake-05` already created and empty.
+- SeaweedFS, started by this module's `docker compose up`. The `price-lake-05` bucket is created at startup.
 - `src/lake.py` — three function signatures, fully documented, all raising `NotImplementedError`.
 - `tests/validate.py` — the validator. It runs inside the container (needs a live SparkSession and the s3a config `run.sh` wires up) and **does not write anything itself** — it only reads whatever your job already wrote.
 
@@ -36,7 +36,7 @@ Unlike earlier tasks, `tests/validate.py` here never writes to the lake — it o
 ./run.sh 06-parquet-to-minio-s3a/tests/validate.py  # the actual gate — only reads
 ```
 
-Before you settle on the controlled write, it's worth deliberately observing the naive spray: write once to a *different* scratch prefix (e.g. `s3a://price-lake-05/task-06/naive`) with `partitionBy("month")` but no `repartition("month")` first, count the files per partition (`mc ls` against MinIO, or the same `input_file_name()` trick you'll use in `inspect_lake_files`), then clean that prefix up before moving on — it isn't part of what the validator checks, and the bucket is shared with a future capstone task. Record what you saw in `NOTES.md`.
+Before you settle on the controlled write, it's worth deliberately observing the naive spray: write once to a *different* scratch prefix (e.g. `s3a://price-lake-05/task-06/naive`) with `partitionBy("month")` but no `repartition("month")` first, count the files per partition (using the same `input_file_name()` method as in `inspect_lake_files`), then delete the scratch prefix using Hadoop's `FileSystem.delete` from the same Spark session. The validator reads the separate `lake` prefix, and the capstone shares the bucket. Record what you saw in `NOTES.md`.
 
 ## Completion criteria
 

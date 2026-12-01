@@ -52,7 +52,7 @@ def build_silver(spark, jsonl_dir: Path, reference_dir: Path, dest: str) -> dict
          are dropped or duplicated by either join.
       6. Capture this twice-joined DataFrame's plan with
          harness.common.get_plan *before* doing anything below — the
-         validator checks this plan for two BroadcastHashJoin occurrences
+         validator checks this plan for two distinct BroadcastHashJoin nodes
          and no SortMergeJoin.
       7. Derive a `month` column: the first 7 characters of captured_at
          ("YYYY-MM").

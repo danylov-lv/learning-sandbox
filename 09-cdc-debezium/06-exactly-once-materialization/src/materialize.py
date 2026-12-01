@@ -41,9 +41,8 @@ identity, committed BEFORE the Kafka offset is ever touched.
 
 Two designs both satisfy this (pick one -- see the README for the tradeoff):
 
-    (a) Idempotent dedup: record each event's identity -- either the Kafka
-        (partition, offset) pair (`msg.partition()`, `msg.offset()`) or the
-        Debezium `source.lsn` field out of the decoded payload -- in your OWN
+    (a) Idempotent dedup: record the Kafka record's (partition, offset) pair
+        (`msg.partition()`, `msg.offset()`) in your own
         ops.t06_* table under a PRIMARY KEY / UNIQUE constraint, via
         `INSERT ... ON CONFLICT DO NOTHING`. Apply the replica upsert/delete
         AND the mart.t06_meta increment only for rows that insert actually
@@ -157,8 +156,7 @@ def apply_change(conn, op, before, after, msg, payload) -> None:
     at-least-once Kafka redelivery. `op` is one of 'r', 'c', 'u', 'd' (never
     None -- tombstones are filtered out by the caller before this is
     invoked). `msg` is the raw confluent_kafka Message (for `.partition()`
-    / `.offset()`); `payload` is the decoded Debezium payload dict (for
-    `payload["source"]["lsn"]`), in case your dedup key is the LSN instead.
+    / `.offset()`); `payload` is the decoded Debezium payload dict.
 
     TODO: implement. Shape (one Postgres transaction):
       1. Decide whether this event's identity has already been applied

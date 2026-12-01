@@ -20,14 +20,22 @@ This brings up:
 
 - **Airflow 3.1** (official-style compose: LocalExecutor, api-server, scheduler, dag-processor, triggerer, on its own metadata Postgres) — webserver at http://localhost:8306, login `admin` / `admin`.
 - **warehouse** — a Postgres 16 on host port `54306` (db `pipelines`, user/password `sandbox`/`sandbox`), pre-seeded with schemas `staging`, `core`, `mart`, `ops`. Exposed to DAGs as the Airflow connection id `warehouse`.
-- **MinIO** — S3-compatible object storage, API `9601`, console `9602` (`sandbox` / `sandbox123`); bucket `lake-06` created by a `minio-init` sidecar. Used by the Spark silver-lake stage.
+- **SeaweedFS** — S3-compatible object storage for the Spark silver lake. It creates the `lake-06` bucket on startup. Connect from the host at `http://127.0.0.1:9601` or from a container at `http://s3:9000`, using `sandbox` / `sandbox123` and path-style access.
 - **alert-sink** — a small HTTP sink the poison-record and alerting tasks post to; delivered alerts land under `data/alerts/`.
 
-Ports are overridable via `SANDBOX_06_PORT`, `SANDBOX_06_AIRFLOW_PORT`, `SANDBOX_06_MINIO_PORT` / `SANDBOX_06_MINIO_CONSOLE_PORT` — deliberately distinct from other modules so several stacks can run at once.
+Override the host ports with `SANDBOX_06_PORT`, `SANDBOX_06_AIRFLOW_PORT`, and `SANDBOX_06_S3_PORT` (S3).
+
+The scheduler uses the API server to run queued tasks. Both use the same local JWT signing key. Set `SANDBOX_06_AIRFLOW_JWT_SECRET` to override that key.
+
+To check warehouse access, alert delivery, and a Spark Parquet round trip in S3, run:
+
+```bash
+docker compose exec airflow-scheduler airflow dags test smoke_env 2025-06-01
+```
 
 **DAG-file convention.** Each task ships its DAG skeleton under `src/`. Airflow only scans the shared module-root `dags/` folder (mounted into every Airflow container), so you *copy* each task's `src/` DAG into `dags/` and fill in its TODOs there. Task 03 reuses the `t02_incremental_load` DAG, task 06 reuses your `t05_contract_gate`, and the capstone composes several — so the DAGs accumulate in `dags/` as you go.
 
-**Validators run host-side.** From each task directory, `uv run python tests/validate.py`. Validators read the warehouse over the exposed port (or read MinIO / the alert-sink) and, where relevant, re-trigger your DAG to assert idempotency — they don't just check the data once.
+**Validators run host-side.** From each task directory, `uv run python tests/validate.py`. Validators read the warehouse over the exposed port (or read S3 / the alert-sink) and, where relevant, re-trigger your DAG to assert idempotency — they don't just check the data once.
 
 **Data.** `uv run python generate.py` writes deterministic (seed `60606`) raw dumps — one file per day under `data/raw/dt=YYYY-MM-DD/prices.ndjson` for the 14 days 2025-06-01..14 — with planted defects (malformed lines, duplicates, invalid records, late-arriving repeats, schema drift). Everything under `data/` is gitignored and disposable, except `data/ground-truth.json`, which is committed as the answer key validators check against.
 
@@ -41,7 +49,7 @@ Ports are overridable via `SANDBOX_06_PORT`, `SANDBOX_06_AIRFLOW_PORT`, `SANDBOX
 | 04 | poison-records-and-alerting | Quarantine unparseable rows to a dead-letter table, alert on breakage-rate spikes, fail on missing dumps | 1 evening |
 | 05 | contract-gate-pandera | A pandera contract gate from `staging` to `core`: violations quarantined, not coerced | 1 evening |
 | 06 | contract-evolution | Survive two upstream schema changes without breaking downstream consumers | 1 evening |
-| 07 | spark-stage-silver-lake | Schedule a Spark job in Airflow to write a partitioned silver lake to MinIO | 1 evening |
+| 07 | spark-stage-silver-lake | Schedule a Spark job in Airflow to write a partitioned silver lake to SeaweedFS | 1 evening |
 | 08 | dbt-marts-over-oltp | A dbt staging layer + two marts with tests, over module 02's Postgres | 1 evening |
 | 09 | prefect-migration | Port the task-02 loader to a Prefect 3 flow, run it, write the honest comparison | 1 evening |
 | 10 | capstone-end-to-end | Compose everything into one production pipeline: CP1 build + backfill, CP2 failure drills, CP3 design memo | multi-evening |
@@ -50,7 +58,7 @@ Ports are overridable via `SANDBOX_06_PORT`, `SANDBOX_06_AIRFLOW_PORT`, `SANDBOX
 
 ## Cross-module ties
 
-- **Task 07** builds on Spark concepts from **module 06** and uses its own DAG scaffold and dataset. Spark runs locally inside the Airflow container and writes to this module's MinIO.
+- **Task 07** builds on Spark concepts from **module 06** and uses its own DAG scaffold and dataset. Spark runs locally inside the Airflow container and writes to this module's S3 bucket.
 - **Task 08** requires the running, seeded **module 02** Postgres as its dbt source.
 
 ## Topics to read up on

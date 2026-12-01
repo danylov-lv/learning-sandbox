@@ -22,6 +22,12 @@ PG_USER = "sandbox"
 PG_PASSWORD = "sandbox"
 PG_DEFAULT_PORT = 54306
 
+S3_HOST = "127.0.0.1"
+S3_DEFAULT_PORT = 9601
+S3_ACCESS_KEY = "sandbox"
+S3_SECRET_KEY = "sandbox123"
+LAKE_BUCKET = "lake-06"
+
 
 def not_passed(reason):
     print(f"NOT PASSED: {reason}")
@@ -53,6 +59,30 @@ def pg_connect():
         return psycopg.connect(pg_conninfo())
     except psycopg.Error as e:
         not_passed(f"could not connect to Postgres on port {pg_port()}: {e}")
+
+
+def s3_port():
+    return int(os.environ.get("SANDBOX_06_S3_PORT", str(S3_DEFAULT_PORT)))
+
+
+def s3_client():
+    import boto3
+    from botocore.config import Config
+    from botocore.exceptions import BotoCoreError, ClientError
+
+    endpoint = f"http://{S3_HOST}:{s3_port()}"
+    client = boto3.client(
+        "s3",
+        endpoint_url=endpoint,
+        aws_access_key_id=S3_ACCESS_KEY,
+        aws_secret_access_key=S3_SECRET_KEY,
+        config=Config(signature_version="s3v4", s3={"addressing_style": "path"}, connect_timeout=5),
+    )
+    try:
+        client.head_bucket(Bucket=LAKE_BUCKET)
+    except (BotoCoreError, ClientError) as e:
+        not_passed(f"could not reach S3 bucket {LAKE_BUCKET} at {endpoint}: {e}")
+    return client
 
 
 def load_ground_truth():

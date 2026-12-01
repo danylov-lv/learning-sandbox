@@ -1,4 +1,4 @@
-"""Write and read a month-partitioned Parquet lake on MinIO (s3a) for PriceWatch.
+"""Write and read a month-partitioned Parquet lake on S3-compatible storage (s3a) for PriceWatch.
 
 All functions take a live `pyspark.sql.SparkSession` as their first argument.
 Set `spark.conf.set("spark.sql.adaptive.enabled", "false")` at the top of any

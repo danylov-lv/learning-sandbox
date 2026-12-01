@@ -1,7 +1,7 @@
 [project]
 name = "storage-and-formats"
 version = "0.1.0"
-description = "Module 05: storage formats and lake layout for PriceWatch scraped price snapshots (Parquet internals, partitioning, MinIO, Delta Lake, DuckDB)"
+description = "Module 05: storage formats and lake layout for PriceWatch scraped price snapshots (Parquet internals, partitioning, S3 object storage, Delta Lake, DuckDB)"
 requires-python = ">=3.12"
 dependencies = [
     "boto3==1.43.42",

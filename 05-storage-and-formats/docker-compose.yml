@@ -1,36 +1,22 @@
 name: 04-storage-and-formats
 
 services:
-  minio:
-    image: sandbox-storage-minio:2025-10-15
-    build: ./minio
-    command: ["server", "/data", "--console-address", ":9001"]
+  s3:
+    image: chrislusf/seaweedfs:4.56@sha256:01e431db4f26c46be5c9a038e52931e7a067066b4d1fa3cbf08f720481f8466d
+    command: ["mini", "-dir=/data", "-s3.port=9000"]
     environment:
-      MINIO_ROOT_USER: sandbox
-      MINIO_ROOT_PASSWORD: sandbox123
+      AWS_ACCESS_KEY_ID: sandbox
+      AWS_SECRET_ACCESS_KEY: sandbox123
+      S3_BUCKET: price-lake
     ports:
-      - "${SANDBOX_04_MINIO_PORT:-9301}:9000"
-      - "${SANDBOX_04_MINIO_CONSOLE_PORT:-9302}:9001"
+      - "127.0.0.1:${SANDBOX_04_S3_PORT:-9301}:9000"
     volumes:
-      - minio-data:/data
+      - seaweedfs-data:/data
     healthcheck:
-      test: ["CMD", "mc", "ready", "local"]
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9000/readyz"]
       interval: 3s
       timeout: 5s
       retries: 20
 
-  minio-init:
-    profiles: ["init"]
-    image: sandbox-storage-minio:2025-10-15
-    pull_policy: never
-    depends_on:
-      minio:
-        condition: service_healthy
-    entrypoint: ["/bin/sh", "-ec"]
-    command:
-      - |
-        mc alias set local http://minio:9000 sandbox sandbox123
-        mc mb --ignore-existing local/price-lake
-
 volumes:
-  minio-data:
+  seaweedfs-data:

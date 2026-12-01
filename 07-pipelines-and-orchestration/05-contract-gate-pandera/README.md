@@ -24,7 +24,8 @@ reason, so someone can go look.
   warehouse before you start.
 - `src/contracts.py` — a skeleton `pandera.pandas.DataFrameSchema` with the
   imports and structure in place, and TODOs marking which business rules it
-  needs to express. You fill in the schema.
+  needs to express. Fill it in under `src/` and copy `contracts.py` next to
+  the DAG in `dags/` so the container can import it.
 - `src/dag_t05_contract_gate.py` — a DAG skeleton with task stubs and
   docstrings describing what each stub needs to do. Copy it into the module's
   `dags/` directory as `dags/t05_contract_gate.py` and fill it in there —
@@ -35,14 +36,17 @@ reason, so someone can go look.
   need it for the DAG itself, only if you want to poke at things the way the
   validator does.
 
-**Scope note on input data**: this DAG's job is to read whatever is currently
-sitting in `staging.price_records_raw` for a given day and run it through the
-contract. It does not care how that staging data got there or whether an
-earlier stage already filtered anything out — for this task, assume staging
-holds every line from the day's raw file that parsed as JSON at all
-(including the ones that are schema-invalid, and including exact duplicate
-lines). The contract gate is what's supposed to catch the invalid ones; if
-staging had already filtered them out, this task would have nothing to do.
+The contract gate needs every line from the raw file that parses as JSON,
+including schema-invalid lines and exact duplicates. Task 04 filtered
+business-invalid lines out of the shared staging table. After Task 04 passes,
+run the Task 02 loader again for June 5 to restore its raw staging partition:
+
+```bash
+docker compose exec airflow-scheduler airflow dags test t02_incremental_load 2025-06-05
+```
+
+Use the same loader for any other dates you loaded through Task 04. This
+keeps the quarantine and audit history and leaves other partitions intact.
 
 ## What's required
 

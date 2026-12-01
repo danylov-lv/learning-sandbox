@@ -18,7 +18,6 @@ needs on the consumer side -- there is no migration to write, because
 
 The crash window `_maybe_crash` injects is: the mart transaction (dedup +
 upsert/delete + aggregate) has committed; the Kafka offset commit has not
-happened yet. That is the redelivery window. Whatever you dedup on
-(offset pair or LSN) must be something that is stable and identical across
+happened yet. That is the redelivery window. The Kafka partition and offset are stable across
 a redelivery of the exact same message -- not something derived from when
 you happened to process it.

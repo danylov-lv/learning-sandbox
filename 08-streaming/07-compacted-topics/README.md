@@ -27,10 +27,9 @@ before the cleaner drops it).
 Physical compaction is asynchronous, lazy, and none of it is your problem
 today. The log cleaner runs on its own schedule against its own dirty-ratio
 threshold; you cannot force it to have run before you read the topic. What
-IS your problem: your consumer has to read every record that was EVER
-written — compacted or not, because a consumer starting from offset 0 sees
-whatever the broker still happens to be holding, which for a mostly-untouched
-topic is close to everything — and derive the correct "latest value per key"
+IS your problem: your consumer reads the records still retained by the broker, which can
+include multiple observations per product while compaction is pending,
+and derives the correct "latest value per key"
 itself, the same way the compaction algorithm would. That's `consumer.py`'s
 whole job: consume from the beginning, and for each product_id keep only the
 value from its highest-seq (most recently published) record.
@@ -122,15 +121,13 @@ Run `uv run python tests/validate.py` from this task's directory. It:
   `product_id`.
 - Drops `core.t07_latest_price` so your consumer recreates it, then runs
   `uv run python src/consumer.py`, timeout ~300s, must exit 0.
-- Asserts against `data/ground-truth.json`'s `latest_state`:
-  - `count(*)` in `core.t07_latest_price` equals `latest_state.count`.
-  - `sum(price)` matches `latest_state.price_sum` within `0.05`.
-  - Each of the 20 `latest_state.sample` product_ids is present with
-    `price` (within `0.005`), `currency`, `in_stock`, and `seq` matching
-    exactly. A consumer that deduped by `event_ts` instead of `seq` will
-    fail this check by name for whichever sample products happened to have
-    a late event as their true last write — read the failure message, it
-    names the product and the seq mismatch.
+- Verifies the following against the generated event corpus:
+  - The exact product set and total price sum.
+  - Each product's `price`, `currency`, `in_stock`, `event_ts`, and `seq`
+    against the latest logical event in the source corpus.
+  - One earlier observation reaches the consumer after a higher-`seq`
+    observation for the same product. The stored row must keep the higher
+    `seq`.
 
 Fails gracefully (`NOT PASSED: <reason>`, exit 1, no traceback) if the stack
 is down, `core.t07_latest_price` is missing or empty after the run, the

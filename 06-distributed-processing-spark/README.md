@@ -2,9 +2,9 @@
 
 ## Backstory
 
-PriceWatch's storage layer is solid now: partitioned Parquet, sane compression, a lake on MinIO with time travel. But the pipeline that fills that lake is still a single Python process reading JSONL off disk, and it has stopped keeping up. The scrapers are producing tens of millions of price-snapshot events a month, one source alone accounts for nearly a third of all traffic, retries duplicate rows, and a slice of every dump is simply broken (a timeout mid-write, a truncated line, a scraper that emitted `NOT_JSON` garbage instead of a snapshot). A single machine's RAM stops being the right way to think about this.
+PriceWatch's storage layer is solid now: partitioned Parquet, sane compression, a lake in S3-compatible storage with time travel. But the pipeline that fills that lake is still a single Python process reading JSONL off disk, and it has stopped keeping up. The scrapers are producing tens of millions of price-snapshot events a month, one source alone accounts for nearly a third of all traffic, retries duplicate rows, and a slice of every dump is simply broken (a timeout mid-write, a truncated line, a scraper that emitted `NOT_JSON` garbage instead of a snapshot). A single machine's RAM stops being the right way to think about this.
 
-You are going to rebuild the processing layer on Spark: understand what "lazy evaluation" actually buys you and how to read a query plan before you run it, see partitions and shuffles happen instead of guessing about them, know when a join broadcasts and when it sorts-and-merges, understand why a Python UDF quietly kills throughput and what `pandas_udf` buys back, run window functions at a scale where the naive approach falls over, and land the result as a partitioned Parquet lake in object storage. Along the way you also learn when *not* to reach for Spark — the calibration task solves the same job in polars and makes you measure the crossover point yourself. The capstone is the real pipeline: raw scraped dumps in, a clean deduplicated partitioned lake out, with a shuffle-tuning pass measured in the Spark UI.
+You are going to rebuild the processing layer on Spark: understand what "lazy evaluation" actually buys you and how to read a query plan before you run it, see partitions and shuffles happen instead of guessing about them, know when a join broadcasts and when it sorts-and-merges, understand why a Python UDF quietly kills throughput and what `pandas_udf` buys back, run window functions at a scale where the naive approach falls over, and land the result as a partitioned Parquet lake in object storage. Along the way you also learn when *not* to reach for Spark — the calibration task solves the same job in polars and asks you to compare both engines on the same workload and dataset size. The capstone is the real pipeline: raw scraped dumps in, a clean deduplicated partitioned lake out, with a shuffle-tuning pass measured in the Spark UI.
 
 ## Setup
 
@@ -13,15 +13,15 @@ Prerequisites: Docker with compose v2, uv, ~30 GB free disk for the default 50M-
 ```bash
 cd 06-distributed-processing-spark
 uv sync
-docker compose up -d --wait
+docker compose up -d --build --wait
 ```
 
 This starts two services:
 
-- **MinIO** — S3-compatible object storage, API on `9501`, console on `9502` (user `sandbox`, password `sandbox123`). The bucket `price-lake-05` is created automatically by a `minio-init` sidecar.
-- **spark** — a single `apache/spark:3.5.3-python3` container that idles (`sleep infinity`); you run jobs into it with `spark-submit` via the `run.sh` wrapper (see below). The Spark UI is exposed on `4040`, but it only serves pages while a job/SparkSession is actually running (local mode has no standalone master or history server in this setup — see "Spark UI" below).
+- **SeaweedFS (`s3`)** — S3-compatible storage at `http://localhost:9501` with access key `sandbox` and secret key `sandbox123`. Startup creates the `price-lake-05` bucket, and the `seaweedfs-data` volume persists its objects.
+- **spark** — a Spark 3.5.3 container with pandas and PyArrow installed for task 04. It idles (`sleep infinity`) between jobs. Run jobs with `spark-submit` via the `run.sh` wrapper (see below). The Spark UI is exposed on `4040`, but it only serves pages while a job/SparkSession is actually running (local mode has no standalone master or history server in this setup — see "Spark UI" below).
 
-Ports are overridable via `SANDBOX_05_MINIO_PORT` / `SANDBOX_05_MINIO_CONSOLE_PORT` / `SANDBOX_05_SPARK_UI_PORT`. These are deliberately distinct from module 05's MinIO ports (`9301`/`9302`) so both modules' compose stacks can run at once.
+Override the host S3 API port with `SANDBOX_05_S3_PORT` and the Spark UI port with `SANDBOX_05_SPARK_UI_PORT`. Module 05 uses host S3 port `9301`, so both Compose stacks can run at once.
 
 ## Generate the dataset
 
@@ -40,7 +40,7 @@ The generator is deterministic (fixed seed `50505`): the same arguments always r
   - nested `attrs` object, a null `price`/`in_stock` whenever `http_status != 200`, 18 months (2025-01 .. 2026-06) of seasonally- and diurnally-skewed timestamps.
 - `data/reference/sources.csv` — 20 rows: `source_id, domain, name, region, default_currency, tier`. Small enough to be a textbook broadcast-join build side.
 - `data/reference/categories.csv` — 240 rows: `category_id, category_path, vertical`.
-- `data/ground-truth.json` — aggregates computed *during* generation, independent of any Spark code: `total_rows_raw` (valid JSON lines including duplicates), `exact_dupe_count`, `distinct_rows`, `malformed_line_count`, `rows_by_source`, `rows_by_month`, `price_sum_by_month`, a `filter_probe` (source + date range → row count and price sum), and `top_n_per_source` (top-3 prices per source among deduped `http_status==200` rows, for checking window-function ranking results). Task validators compare your output against this file, at any dataset scale.
+- `data/ground-truth.json` — aggregates computed *during* generation, independent of any Spark code: `total_rows_raw` (valid JSON lines including duplicates), `exact_dupe_count`, `distinct_rows`, `malformed_line_count`, `rows_by_source`, `rows_by_category`, `rows_by_month`, `price_sum_by_month`, a `filter_probe` (source + date range → row count and price sum), and `top_n_per_source` (top-3 prices per source among deduped `http_status==200` rows, for checking window-function ranking results). Task validators compare your output against this file, at any dataset scale.
 
 Measured on the reference machine: `--rows 2000000` (the committed authoring test set) produces **2,000,000 valid rows / 2,060,000 raw lines incl. duplicates / 3,000 malformed lines, 979 MB, in 25 s** of generation plus a fixed ~6 s one-off universe/reference-table build. Generation is linear in row count past that fixed cost, so the default `--rows 50000000` run extrapolates to roughly **10.5 minutes and ~25 GB** on disk. The 2M-row authoring set is generated and kept in `data/raw-events/`, `data/reference/`, and `data/ground-truth.json` for task authoring and for running tasks without waiting ~10 minutes; regenerate at the full 50M scale when you actually want to feel Spark's shuffle behavior at size.
 
@@ -52,7 +52,7 @@ Everything under `data/` is gitignored (`**/data/` in the root `.gitignore`) and
 
 Run all commands from this module directory (`06-distributed-processing-spark/`).
 
-**The canonical way to run a Spark job** is the `run.sh` wrapper, which wraps `docker compose exec spark spark-submit` with the flags every task needs (local mode, a 6 GB driver heap, the s3a jars via `--packages` against a persistent ivy cache, and the MinIO endpoint/credentials):
+**The canonical way to run a Spark job** is the `run.sh` wrapper, which wraps `docker compose exec spark spark-submit` with the flags every task needs (local mode, a 6 GB driver heap, the s3a jars via `--packages` against a persistent ivy cache, and the S3 endpoint and credentials):
 
 ```bash
 ./run.sh <path-relative-to-this-dir> [args...]
@@ -68,7 +68,7 @@ The container mounts the whole module directory at `/workspace`, so any file you
 
 **Spark UI**: reachable at `http://localhost:4040` — but only while a `SparkSession` is alive. There is no standalone master and no history server here (deliberately: this module is local-mode-only, per the brief), so the UI is a live window into a running job, not a persistent dashboard. To read it: start a job with `./run.sh`, and while it's running (or in the few seconds it idles at the end if your script sleeps/pauses), open `localhost:4040` in a browser, or `curl -sL localhost:4040/` from another terminal — confirmed reachable this way (`HTTP 200`, page title `"<app-name> - Spark Jobs"`) during a live job.
 
-**s3a / MinIO from inside Spark**: `spark.hadoop.fs.s3a.endpoint=http://minio:9000` (in-network hostname, not `localhost`), `spark.hadoop.fs.s3a.path.style.access=true`, `spark.hadoop.fs.s3a.access.key=sandbox`, `spark.hadoop.fs.s3a.secret.key=sandbox123`, `spark.hadoop.fs.s3a.connection.ssl.enabled=false` — all baked into `run.sh`. Read/write against `s3a://price-lake-05/...` — verified: a job wrote partitioned Parquet to `s3a://price-lake-05/smoke/counted` (partitioned by a string column) and read it back with matching row counts.
+**S3A from Spark**. The `run.sh` wrapper configures the Compose endpoint `http://s3:9000`, path-style access, and the local credentials. Read and write through `s3a://price-lake-05/...`.
 
 `.authoring/` contains generation notes with spoilers. Do not read it before finishing a task.
 
@@ -85,7 +85,7 @@ The container mounts the whole module directory at `/workspace`, so any file you
 | 07 | polars-calibration — same job in polars vs Spark, when Spark is overkill | 1 |
 | 08 | capstone-scrape-lake — raw dumps to clean partitioned lake + shuffle tuning (CP1/CP2/CP3) | 2-3 |
 
-Tasks 01-05 build on the same `data/raw-events` dataset and increasingly touch the Spark UI. Task 06 needs MinIO up and is a prerequisite for the capstone's lake-writing step. Task 07 is a standalone calibration exercise (host-side, uv + polars, no Spark container needed) that reuses task 01-05's job shapes. The capstone (task 08) reuses everything: raw dumps → dedup/clean → join with `data/reference/` → partitioned Parquet lake on MinIO, with a shuffle-tuning pass you measure in the Spark UI.
+Tasks 01-05 build on the same `data/raw-events` dataset and increasingly touch the Spark UI. Task 06 needs SeaweedFS up and is a prerequisite for the capstone's lake-writing step. Task 07 reuses the job shapes from tasks 01–05. Run its Polars benchmark and validator on the host and its Spark benchmark in the container. The capstone (task 08) reuses everything: raw dumps → dedup/clean → join with `data/reference/` → partitioned Parquet lake on SeaweedFS, with a shuffle-tuning pass you measure in the Spark UI.
 
 ## Teardown
 

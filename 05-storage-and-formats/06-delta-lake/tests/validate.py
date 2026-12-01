@@ -20,14 +20,14 @@ from harness.common import (  # noqa: E402
     fail,
     guarded,
     load_ground_truth,
-    minio_endpoint,
+    s3_endpoint,
     passed,
 )
 
 TABLE_URI = str(MODULE_ROOT / "data" / "delta" / "snapshots")
 S3_TABLE_URI = f"s3://{S3_BUCKET}/delta/snapshots"
 STORAGE_OPTIONS = {
-    "AWS_ENDPOINT_URL": minio_endpoint(),
+    "AWS_ENDPOINT_URL": s3_endpoint(),
     "AWS_ACCESS_KEY_ID": S3_ACCESS_KEY,
     "AWS_SECRET_ACCESS_KEY": S3_SECRET_KEY,
     "AWS_ALLOW_HTTP": "true",
@@ -153,13 +153,13 @@ def main():
     if post_compact_rows != total_rows:
         fail(f"row count changed after compact+vacuum: expected {total_rows}, got {post_compact_rows}")
 
-    # --- (6) MinIO leg ---
+    # --- (6) S3 check ---
     try:
         dt_s3 = DeltaTable(S3_TABLE_URI, storage_options=STORAGE_OPTIONS)
     except Exception as e:
         fail(
             f"could not load Delta table at {S3_TABLE_URI}: {type(e).__name__}: {e} — "
-            "run src/delta_pipeline.py's MinIO leg after starting MinIO and initializing the bucket (see the module README)"
+            "start the S3 service using the module README, then run the S3 stage of src/delta_pipeline.py"
         )
     if dt_s3.version() < 1:
         fail(f"{S3_TABLE_URI} has version {dt_s3.version()} — expected at least one commit past the initial write")

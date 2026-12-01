@@ -29,6 +29,12 @@ REQUIRED_HEADINGS = [
     "## Verdict",
 ]
 
+# Prompts stay visible in the rendered template but do not count as answers.
+PROMPT_BLOCK = re.compile(
+    r"^<!-- exercise-prompt -->\n.*?^<!-- /exercise-prompt -->[ \t]*$\n?",
+    re.MULTILINE | re.DOTALL,
+)
+
 # Required keywords (case-insensitive); at least one variant per concept must appear
 REQUIRED_KEYWORDS = {
     "replication_slot_wal": ["replication slot", "wal"],
@@ -51,8 +57,8 @@ def extract_section_content(text, heading):
     Returns the raw content string (everything after the heading line).
     """
     # Find the heading line
-    pattern = re.escape(heading) + r"\n"
-    match = re.search(pattern, text)
+    pattern = "^" + re.escape(heading) + r"\n"
+    match = re.search(pattern, text, flags=re.MULTILINE)
     if not match:
         return None
 
@@ -83,7 +89,8 @@ def count_content_chars(section_text):
 
 def check_headings(text):
     """Check that all required headings are present."""
-    missing = [h for h in REQUIRED_HEADINGS if h not in text]
+    headings = set(text.splitlines())
+    missing = [h for h in REQUIRED_HEADINGS if h not in headings]
     if missing:
         return False, f"missing required section heading(s): {missing}"
     return True, ""
@@ -150,7 +157,7 @@ def main():
     if not ANSWER_PATH.exists():
         not_passed(f"missing {ANSWER_PATH}")
 
-    answer_text = ANSWER_PATH.read_text(encoding="utf-8")
+    answer_text = PROMPT_BLOCK.sub("", ANSWER_PATH.read_text(encoding="utf-8"))
 
     # Check required headings
     ok, msg = check_headings(answer_text)

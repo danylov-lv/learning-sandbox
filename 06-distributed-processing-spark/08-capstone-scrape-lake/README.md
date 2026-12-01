@@ -12,7 +12,7 @@ million events instead of 2.
 You're replacing it with the real thing: a Spark job that reads the raw
 scraped dumps, drops the malformed lines, dedupes the retry-storm
 repeats, enriches every row with source and category reference data, and
-lands the result as a partitioned Parquet lake on MinIO — the same
+lands the result as a partitioned Parquet lake on SeaweedFS — the same
 storage substrate module 05 built the layout theory against, except this
 time a distributed engine is doing the writing. Then, because landing the
 lake correctly is only half the job, you take one deliberately
@@ -28,7 +28,7 @@ pass, and a design writeup that makes you defend both with numbers.
 - `data/raw-events/*.jsonl`, `data/reference/sources.csv`,
   `data/reference/categories.csv`, `data/ground-truth.json` — the same
   dataset every task in this module uses.
-- MinIO, already running as part of this module's `docker compose up`,
+- SeaweedFS, started by this module's `docker compose up`,
   bucket `price-lake-05` already created. This capstone namespaces every
   write under `s3a://price-lake-05/capstone/` — task 06 owns
   `task-06/` in the same bucket; do not write outside `capstone/`.
@@ -129,18 +129,21 @@ measurements table before the session ends and the UI goes dark.
 `./run.sh 08-capstone-scrape-lake/tests/validate.py` prints `PASSED` for
 all three checkpoints. Specifically:
 
-- **CP1**: `build_silver`'s returned plan shows at least two
-  `BroadcastHashJoin` occurrences and no `SortMergeJoin`; the lake at
+- **CP1**: `build_silver`'s returned plan shows two distinct
+  `BroadcastHashJoin` nodes and no `SortMergeJoin`; the lake at
   `s3a://price-lake-05/capstone/silver` has exactly `ground-truth.json`'s
   `rows_by_month` counts for all 18 months and `distinct_rows` total;
-  `region`/`vertical`/`tier` columns are present; per-region row counts
+  enrichment values agree with the reference tables for every source
+  and category ID in the lake; reported totals agree with the written
+  data; per-region row counts
   match an expectation derived independently (in the validator, no Spark
   involved) from `rows_by_source` combined with `sources.csv`; every
   month partition has between 1 and 8 files.
-- **CP2**: `run_naive` and `run_tuned` produce identical per-region
-  results (within floating-point tolerance); `run_naive`'s plan contains
+- **CP2**: `run_naive` and `run_tuned` both match an independent month-over-month
+  reference result with one row per region (within floating-point
+  tolerance); `run_naive`'s plan contains
   a `SortMergeJoin`; `run_tuned`'s adopted (`== Final Plan ==`) plan
-  contains a `BroadcastHashJoin` and no `SortMergeJoin`; `results-local.json`
+  contains two `BroadcastHashJoin` nodes and no `SortMergeJoin`; `results-local.json`
   (written by `tests/bench.py`) shows `tuned_seconds` clearly below
   `naive_seconds`. The timing margin is generous and was set from
   repeated local measurements (see `tests/validate.py`); the structural

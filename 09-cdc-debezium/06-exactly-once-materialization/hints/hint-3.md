@@ -4,7 +4,7 @@ for a non-tombstone event, using design (a):
 One transaction, in this order:
 
 1. Try to insert this event's identity into your dedup table
-   (`(partition, offset)` or `source.lsn`) with `ON CONFLICT DO NOTHING`.
+   (`(partition, offset)`) with `ON CONFLICT DO NOTHING`.
 2. If that insert did NOT actually insert a new row (conflict): stop here,
    `conn.commit()` the empty no-op, return -- this event has already been
    fully applied in a prior transaction.
@@ -17,7 +17,7 @@ One transaction, in this order:
 
 Back in the caller's loop (already given): AFTER `apply_change` returns
 (transaction committed either way), `processed += 1`, then `_maybe_crash
-(processed)`, then `consumer.commit(msg)` -- in that order, never reversed.
+(processed, msg, op)`, then `consumer.commit(msg)` -- in that order, never reversed.
 
 Walk the crash scenario through this shape: the process dies right after
 step 5's commit but before `consumer.commit(msg)`. The event is redelivered.

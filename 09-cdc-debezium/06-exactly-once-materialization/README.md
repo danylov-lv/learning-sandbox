@@ -66,9 +66,8 @@ instead of an application-level event topic.
 1. Pick one of two designs (both graded identically, by the resulting
    tables, not by which you chose):
    - **(a) Idempotent dedup**: your own `ops.t06_*` table keyed on each
-     event's identity -- either the Kafka `(partition, offset)` pair or the
-     Debezium `source.lsn` field from the decoded payload -- `INSERT ...
-     ON CONFLICT DO NOTHING`, apply the replica write AND the
+     Kafka record's `(partition, offset)` within this task's topic. Use
+     `INSERT ... ON CONFLICT DO NOTHING` and apply the replica write and the
      `applied_changes` increment only when that insert actually inserted a
      new row -- all in one Postgres transaction.
    - **(b) Transactional offset storage**: your own `ops.t06_*` table
@@ -126,7 +125,7 @@ Run `uv run python tests/validate.py` from this task's directory. It:
   `shop.offers` and waits for the change stream to fully catch up.
 - Runs your `materialize.py` with `S08_CRASH_AFTER=8000` -- expects a
   nonzero exit (the crash hook firing).
-- Runs it again with `S08_CRASH_AFTER=18000` -- same, a second injected
+- Runs it again with `S08_CRASH_AFTER=10000` -- same, a second injected
   crash further into the stream.
 - Runs it a third time with no crash env, until it exits 0 (caught up),
   generous timeout (~300s).
@@ -154,8 +153,8 @@ above doesn't match exactly.
 
 - Idempotent vs. exactly-once side effects: why an upsert is idempotent for
   free but a running counter is not
-- Dedup key choice: Kafka `(partition, offset)` vs. the Debezium
-  `source.lsn` field
+- Kafka record identity versus WAL position. Initial snapshot records can
+  share one `source.lsn`.
 - Transactional outbox/inbox pattern
 - The redelivery window: work committed, checkpoint not yet committed
 - Monitoring for silent aggregate drift in a materialized view fed by CDC

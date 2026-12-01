@@ -4,7 +4,9 @@ Needs a live SparkSession, so it runs inside the container:
     ./run.sh 05-windows-at-scale/tests/validate.py
 """
 
+import math
 import sys
+from collections import Counter
 from pathlib import Path
 
 TASK_ROOT = Path(__file__).resolve().parents[1]
@@ -14,6 +16,7 @@ sys.path.insert(0, str(MODULE_ROOT))
 from harness.common import (  # noqa: E402
     RAW_EVENTS_DIR,
     check_notes_filled,
+    count_plan_nodes,
     fail,
     get_plan,
     guarded,
@@ -30,49 +33,64 @@ def _round_price(p):
     return None if p is None else round(float(p), 2)
 
 
-def _reference_price_change(spark, events_df):
-    """Validator-owned reference for price_change_per_product, groupBy/join only.
-
-    Deliberately avoids any window function: find each product's latest
-    observation via groupBy(max(captured_at)) + join, then find the
-    "previous" observation by excluding the latest row and repeating the
-    same groupBy(max(captured_at)) + join on what's left. Two independent
-    formulations of the same "previous snapshot" question had better agree.
-    """
+def _snapshot_candidates(events, timestamps):
     from pyspark.sql import functions as F
 
-    valid = events_df.filter(F.col("http_status") == 200).select(
-        "product_id", "price", "captured_at"
-    )
-
-    latest_ts = valid.groupBy("product_id").agg(F.max("captured_at").alias("captured_at"))
-    latest = latest_ts.join(valid, ["product_id", "captured_at"]).select(
-        "product_id",
-        F.col("captured_at").alias("latest_captured_at"),
-        F.col("price").alias("latest_price"),
-    )
-
-    remainder = valid.join(latest_ts, ["product_id", "captured_at"], "left_anti")
-
-    prev_ts = remainder.groupBy("product_id").agg(F.max("captured_at").alias("captured_at"))
-    prev = prev_ts.join(remainder, ["product_id", "captured_at"]).select(
-        "product_id",
-        F.col("captured_at").alias("prev_captured_at"),
-        F.col("price").alias("prev_price"),
-    )
-
-    out = latest.join(prev, "product_id", "left")
-    out = out.withColumn("price_delta", F.col("latest_price") - F.col("prev_price"))
+    matched = events.join(timestamps, ["product_id", "captured_at"])
+    rows = matched.groupBy("product_id", "captured_at").agg(F.collect_list("price").alias("prices"))
     return {
-        row["product_id"]: (
-            _round_price(row["latest_price"]),
-            row["latest_captured_at"],
-            _round_price(row["prev_price"]),
-            row["prev_captured_at"],
-            _round_price(row["price_delta"]),
-        )
-        for row in out.collect()
+        row["product_id"]: (row["captured_at"], Counter(_round_price(price) for price in row["prices"]))
+        for row in rows.collect()
     }
+
+
+def _reference_price_change(events_df):
+    """Find the latest timestamp and the preceding distinct timestamp per product."""
+    from pyspark.sql import functions as F
+
+    valid = events_df.filter(F.col("http_status") == 200).select("product_id", "price", "captured_at")
+    latest_ts = valid.groupBy("product_id").agg(F.max("captured_at").alias("captured_at"))
+    earlier = valid.join(latest_ts, ["product_id", "captured_at"], "left_anti")
+    prev_ts = earlier.groupBy("product_id").agg(F.max("captured_at").alias("captured_at"))
+    return _snapshot_candidates(valid, latest_ts), _snapshot_candidates(earlier, prev_ts)
+
+
+def _check_price_changes(rows, latest, earlier):
+    actual = {}
+    for row in rows:
+        product_id = row["product_id"]
+        if product_id in actual:
+            fail(f"price_change_per_product returned duplicate rows for product {product_id}")
+        actual[product_id] = row
+    if actual.keys() != latest.keys():
+        missing = latest.keys() - actual.keys()
+        extra = actual.keys() - latest.keys()
+        fail(f"price_change_per_product product mismatch: missing {len(missing)}, unexpected {len(extra)}")
+
+    for product_id, row in actual.items():
+        latest_ts, latest_prices = latest[product_id]
+        latest_price = _round_price(row["latest_price"])
+        previous_price = _round_price(row["prev_price"])
+        delta = row["price_delta"]
+        if row["latest_captured_at"] != latest_ts or not latest_prices[latest_price]:
+            fail(f"product {product_id}: latest snapshot does not match any event at the latest timestamp")
+
+        if sum(latest_prices.values()) > 1:
+            previous_ts = latest_ts
+            possible_previous = latest_prices[previous_price] - (previous_price == latest_price)
+        elif product_id in earlier:
+            previous_ts, previous_prices = earlier[product_id]
+            possible_previous = previous_prices[previous_price]
+        else:
+            if row["prev_captured_at"] is not None or previous_price is not None or delta is not None:
+                fail(f"product {product_id}: expected null previous snapshot and delta for a single observation")
+            continue
+
+        if row["prev_captured_at"] != previous_ts or possible_previous <= 0:
+            fail(f"product {product_id}: previous snapshot does not match the observation order")
+        expected_delta = latest_price - previous_price
+        if delta is None or not math.isfinite(delta) or abs(delta - expected_delta) > PRICE_TOL:
+            fail(f"product {product_id}: price_delta={delta}, expected {expected_delta}")
 
 
 @guarded
@@ -146,51 +164,11 @@ def main():
         if set(pcp.columns) != expected_pcp_cols:
             fail(f"price_change_per_product columns {sorted(pcp.columns)} != expected {sorted(expected_pcp_cols)}")
 
-        learner_map = {
-            row["product_id"]: (
-                _round_price(row["latest_price"]),
-                row["latest_captured_at"],
-                _round_price(row["prev_price"]),
-                row["prev_captured_at"],
-                _round_price(row["price_delta"]),
-            )
-            for row in pcp.collect()
-        }
-        reference_map = _reference_price_change(spark, events)
-
-        if set(learner_map.keys()) != set(reference_map.keys()):
-            missing = set(reference_map.keys()) - set(learner_map.keys())
-            extra = set(learner_map.keys()) - set(reference_map.keys())
-            fail(
-                f"price_change_per_product product_id set differs from the groupBy/join reference "
-                f"(missing {len(missing)}, extra {len(extra)}) — sample missing: {list(missing)[:5]}, "
-                f"sample extra: {list(extra)[:5]}"
-            )
-
-        mismatches = []
-        for pid, ref_tuple in reference_map.items():
-            got_tuple = learner_map[pid]
-            for (g, r) in zip(got_tuple, ref_tuple):
-                if isinstance(r, float) or isinstance(g, float):
-                    if r is None or g is None:
-                        if r is not g:
-                            mismatches.append((pid, got_tuple, ref_tuple))
-                            break
-                    elif abs(g - r) > PRICE_TOL:
-                        mismatches.append((pid, got_tuple, ref_tuple))
-                        break
-                elif g != r:
-                    mismatches.append((pid, got_tuple, ref_tuple))
-                    break
-            if len(mismatches) >= 5:
-                break
-
-        if mismatches:
-            fail(
-                f"price_change_per_product disagrees with the validator's independent groupBy/join reference "
-                f"on {len(mismatches)}+ products, e.g. {mismatches[:3]} "
-                f"(format: product_id, (latest_price, latest_captured_at, prev_price, prev_captured_at, price_delta))"
-            )
+        pcp_plan = get_plan(pcp)
+        if not count_plan_nodes(pcp_plan, "Window") or not plan_has(pcp_plan, r"\blag\("):
+            fail("price_change_per_product must compute previous observations with lag() in a window")
+        latest, earlier = _reference_price_change(events)
+        _check_price_changes(pcp.collect(), latest, earlier)
 
         # --- window_vs_aggregate_plans ---
         wap = mod.window_vs_aggregate_plans(spark, events)

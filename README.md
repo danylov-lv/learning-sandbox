@@ -28,7 +28,7 @@ There are **no reference solutions anywhere in this repository**. Only hints and
 | 2 | 02-sql-optimization | **PRIORITY**: inherited wrecked marketplace DB — EXPLAIN, indexing, partitioning, bloat, locking, N+1; capstone audit | 15–21 |
 | 3 | 03-postgresql-writes-and-transactions | PostgreSQL writes, atomic batches, upserts, isolation, locks, and retries | 10–13 |
 | 4 | 04-data-modeling | Design a price-tracking platform schema: normalization, SCD2, temporal history, star schema | 6–9 |
-| 5 | 05-storage-and-formats | Parquet vs CSV/JSON, pyarrow, predicate pushdown, partitioned datasets, Delta Lake, MinIO | 10–15 |
+| 5 | 05-storage-and-formats | Parquet vs CSV/JSON, pyarrow, predicate pushdown, partitioned datasets, Delta Lake, S3 on SeaweedFS | 10–15 |
 | 6 | 06-distributed-processing-spark | PySpark DataFrame API, shuffles/skew, broadcast joins, Spark UI, polars calibration task | 9–13 |
 | 7 | 07-pipelines-and-orchestration | Airflow ETL with idempotency/backfill, dbt, Prefect comparison, pandera data contracts | 9 + capstone |
 | 8 | 08-streaming | Kafka (redpanda) for an RMQ practitioner: log vs queue, offsets, exactly-once, compacted topics | 9–11 + capstone |

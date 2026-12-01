@@ -39,9 +39,9 @@ Fill in `NOTES.md`: which plan nodes you actually saw for each function, the row
 
 `tests/validate.py` prints `PASSED`. It checks:
 
-- `broadcast_enrich`: the plan contains at least two `BroadcastHashJoin` occurrences and no `SortMergeJoin`; `deduped_row_count` equals `ground-truth.json`'s `distinct_rows`; `rows_by_region` matches a count derived independently (in the validator, no Spark involved) from `ground-truth.json`'s `rows_by_source` combined with `sources.csv`'s `source_id → region` mapping; `rows_by_vertical`'s values sum to `distinct_rows` (every event's `category_id` must join to exactly one row of `categories.csv` — an inner join that drops nothing).
+- `broadcast_enrich`: the plan contains two distinct `BroadcastHashJoin` nodes and no `SortMergeJoin`; `deduped_row_count` equals `ground-truth.json`'s `distinct_rows`; `rows_by_region` matches a count derived independently (in the validator, no Spark involved) from `ground-truth.json`'s `rows_by_source` combined with `sources.csv`'s `source_id → region` mapping; the count for each vertical matches the independently derived category counts mapped through `categories.csv`.
 - `force_sort_merge`: the plan contains `SortMergeJoin` and no `BroadcastHashJoin`; `row_count` is positive and equals `broadcast_row_count` (the broadcast-hinted twin) — the join strategy must never change the result.
-- `aqe_converts_join`: `plan_before_action` shows `isFinalPlan=false`; `plan_after_action` shows `isFinalPlan=true` and its `== Final Plan ==` section contains `BroadcastHashJoin` — proof that AQE rewrote the join strategy at runtime, not at plan-build time.
+- `aqe_converts_join`: `plan_before_action` shows `isFinalPlan=false` and a `SortMergeJoin`; `plan_after_action` shows `isFinalPlan=true` and its `== Final Plan ==` section contains `BroadcastHashJoin` — proof that AQE rewrote the join strategy at runtime, not at plan-build time.
 - `NOTES.md` has real content, not just the template.
 
 ## Estimated evenings

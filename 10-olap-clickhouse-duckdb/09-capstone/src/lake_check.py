@@ -104,14 +104,13 @@ def one_category_files(con, category: str) -> list:
     virtual `filename` column holding each row's source file path. Query
     `SELECT DISTINCT filename FROM read_parquet(...) WHERE category =
     <category>` and collect the distinct paths into a Python list (or set --
-    the validator only checks length and contents).
+    either container is accepted).
 
     `category` is a plain Python str (e.g. `"electronics"`) -- build the SQL
     with it directly or bind it as a query parameter.
 
-    Return the list/set of distinct file path strings observed. The
-    validator asserts this is EXACTLY ONE path, and that the path contains
-    `category=<the category>` -- proof the other 7 partitions were pruned,
-    not scanned.
+    Return the distinct file paths for the matching rows. The validator
+    checks the returned path and uses DuckDB's profile to verify that the
+    query actually pruned the full lake glob to a single file.
     """
     raise NotImplementedError

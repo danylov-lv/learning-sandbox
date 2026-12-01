@@ -15,7 +15,7 @@ claim should point at a number you measured in tasks 01-07 or here.
 ## What 10x changes
 
 - File counts today vs. at 10x, per partition and total.
-- Listing cost: local filesystem vs. MinIO, tied to task 05's numbers.
+- Listing cost: local filesystem vs. S3, tied to task 05's numbers.
 - Compaction: what triggers it, how often, what it costs.
 
 ## Retention and lifecycle

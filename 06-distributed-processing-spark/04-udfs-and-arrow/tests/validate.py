@@ -4,6 +4,7 @@ Needs a live SparkSession, so it runs inside the container:
     ./run.sh 04-udfs-and-arrow/tests/validate.py
 """
 
+import math
 import sys
 from pathlib import Path
 
@@ -158,8 +159,8 @@ def main():
     pandas_s = results["pandas_udf_seconds"]
     builtins_s = results["builtins_seconds"]
 
-    if builtins_s <= 0:
-        fail(f"builtins_seconds={builtins_s} is not a usable positive timing")
+    if any(not math.isfinite(seconds) or seconds <= 0 for seconds in (python_s, pandas_s, builtins_s)):
+        fail("benchmark times must be finite and positive; rerun tests/bench.py")
 
     python_vs_builtin = python_s / builtins_s
     if python_vs_builtin < PYTHON_VS_BUILTIN_MIN_RATIO:
@@ -167,9 +168,6 @@ def main():
             f"python_udf/builtins wall-time ratio ({python_vs_builtin:.2f}) is below the expected floor "
             f"({PYTHON_VS_BUILTIN_MIN_RATIO}) — the plain Python UDF should be measurably slower than built-ins"
         )
-
-    if pandas_s <= 0:
-        fail(f"pandas_udf_seconds={pandas_s} is not a usable positive timing")
 
     python_vs_pandas = python_s / pandas_s
     if python_vs_pandas < PYTHON_VS_PANDAS_MIN_RATIO:

@@ -2,9 +2,7 @@ Two designs, same as 08/04, applied here to a CDC stream:
 
 **(a) Dedup table keyed on event identity.** Every message has an identity
 that's stable across redelivery: `(msg.partition(), msg.offset())` from the
-Kafka message itself, or `payload["source"]["lsn"]` from the decoded
-Debezium envelope (the WAL position the change came from -- also stable
-across redelivery of the same logical change). Pick one, put it under a
+Kafka message itself. Put it under a
 PRIMARY KEY or UNIQUE constraint in your own `ops.t06_*` table, and
 `INSERT ... ON CONFLICT DO NOTHING` it at the top of the transaction. Check
 whether the insert actually happened (`cur.rowcount`, or `... RETURNING` +

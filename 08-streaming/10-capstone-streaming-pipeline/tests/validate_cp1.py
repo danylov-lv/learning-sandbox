@@ -9,8 +9,7 @@ timeout), and asserts all three aggregate views match ground truth exactly:
   1. mart.t10_category_totals   vs. ground truth's per_category_totals.
   2. mart.t10_window_category   vs. ground truth's window_category_agg.
   3. core.t10_latest_price      vs. ground truth's latest_state (count,
-     price_sum, and an exact spot-check on all 20 sample products incl.
-     `seq` -- the late-event trap).
+     price_sum and a field-by-field comparison for every product).
 
 Run from this task's directory:
 
@@ -22,7 +21,6 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
-from decimal import Decimal
 from pathlib import Path
 
 TASK_ROOT = Path(__file__).resolve().parents[1]
@@ -41,6 +39,8 @@ from harness.common import (  # noqa: E402
     reset_topics,
 )
 
+from harness.latest_prices import latest_price_failures, latest_price_fixture  # noqa: E402
+
 os.environ.setdefault("PGCONNECT_TIMEOUT", "5")
 
 TOPIC = "s07.t10.price-updates"
@@ -49,7 +49,6 @@ PIPELINE_SCRIPT = TASK_ROOT / "src" / "pipeline.py"
 RUN_TIMEOUT = 900
 PRICE_TOLERANCE = 0.05
 PRICE_SUM_TOTAL_TOLERANCE = 0.10
-SAMPLE_PRICE_TOLERANCE = 0.005
 
 
 def _last_line(text):
@@ -92,7 +91,7 @@ def run_pipeline(env_overrides=None, timeout=RUN_TIMEOUT):
         return None
 
 
-def produce_full_corpus():
+def prepare_corpus():
     gt = load_ground_truth()
     total_events = gt["total_events"]
 
@@ -105,10 +104,14 @@ def produce_full_corpus():
             f"data/events.ndjson has {len(corpus)} lines, ground truth total_events is "
             f"{total_events} -- regenerate the corpus first"
         )
-    produced = produce_events(TOPIC, corpus, key_field="product_id")
-    if produced != total_events:
-        not_passed(f"produced {produced} events to {TOPIC}, expected {total_events}")
-    return gt
+    events, latest = latest_price_fixture(corpus)
+    return gt, latest, events
+
+
+def publish(events):
+    produced = produce_events(TOPIC, events, key_field="product_id")
+    if produced != len(events):
+        not_passed(f"produced {produced} events to {TOPIC}, expected {len(events)}")
 
 
 def fetch_category_totals(conn):
@@ -130,16 +133,6 @@ def fetch_window_category(conn):
         key = (window_start.strftime("%Y-%m-%dT%H:%M:%SZ"), category)
         out[key] = (cnt, float(price_sum))
     return out
-
-
-def fetch_latest_price_row(conn, product_id):
-    with conn.cursor() as cur:
-        cur.execute(
-            "SELECT price, currency, in_stock, seq FROM core.t10_latest_price "
-            "WHERE product_id = %s",
-            (product_id,),
-        )
-        return cur.fetchone()
 
 
 def verify_category_totals(conn, gt):
@@ -237,62 +230,13 @@ def verify_window_category(conn, gt):
     return failures
 
 
-def verify_latest_price(conn, gt):
-    latest_state = gt.get("latest_state")
-    if not latest_state:
-        return ["ground-truth.json has no latest_state section -- regenerate data first"]
-
-    failures = []
-    with conn.cursor() as cur:
-        cur.execute("SELECT count(*), sum(price) FROM core.t10_latest_price")
-        count, price_sum = cur.fetchone()
-
-    if not count:
-        return ["core.t10_latest_price is empty"]
-
-    expected_count = latest_state["count"]
-    if count != expected_count:
-        failures.append(
-            f"core.t10_latest_price has {count} rows, expected {expected_count} distinct products"
-        )
-
-    expected_sum = latest_state["price_sum"]
-    actual_sum = float(price_sum) if price_sum is not None else 0.0
-    if abs(actual_sum - expected_sum) > PRICE_TOLERANCE:
-        failures.append(
-            f"sum(price) = {actual_sum:.2f}, expected {expected_sum:.2f} (tolerance {PRICE_TOLERANCE})"
-        )
-
-    for product_id_str, expected in latest_state["sample"].items():
-        product_id = int(product_id_str)
-        row = fetch_latest_price_row(conn, product_id)
-        if row is None:
-            failures.append(f"product {product_id}: missing from core.t10_latest_price")
-            continue
-        price, currency, in_stock, seq = row
-        price = float(price) if isinstance(price, Decimal) else float(price)
-
-        if abs(price - expected["price"]) > SAMPLE_PRICE_TOLERANCE:
-            failures.append(f"product {product_id}: price={price} expected {expected['price']}")
-        if currency != expected["currency"]:
-            failures.append(f"product {product_id}: currency={currency!r} expected {expected['currency']!r}")
-        if bool(in_stock) != bool(expected["in_stock"]):
-            failures.append(f"product {product_id}: in_stock={in_stock} expected {expected['in_stock']}")
-        if seq != expected["seq"]:
-            failures.append(
-                f"product {product_id}: seq={seq} expected {expected['seq']} -- late-event trap: "
-                "last-write-wins must be by seq (publish order), not event_ts"
-            )
-    return failures
-
-
-def verify_all_tables(conn, gt):
+def verify_all_tables(conn, gt, latest):
     """Run all three aggregate checks. Returns a flat list of failures
     (empty if everything matches ground truth exactly). Reused by CP2/CP3."""
     failures = []
     failures += [f"[category_totals] {m}" for m in verify_category_totals(conn, gt)]
     failures += [f"[window_category] {m}" for m in verify_window_category(conn, gt)]
-    failures += [f"[latest_price] {m}" for m in verify_latest_price(conn, gt)]
+    failures += [f"[latest_price] {m}" for m in latest_price_failures(conn, "core", "t10_latest_price", latest)]
     return failures
 
 
@@ -301,7 +245,8 @@ def main():
     if not PIPELINE_SCRIPT.exists():
         not_passed(f"src/pipeline.py not found at {PIPELINE_SCRIPT}")
 
-    gt = produce_full_corpus()
+    gt, latest, events = prepare_corpus()
+    publish(events)
 
     conn = pg_connect()
     try:
@@ -317,7 +262,7 @@ def main():
 
     conn = pg_connect()
     try:
-        failures = verify_all_tables(conn, gt)
+        failures = verify_all_tables(conn, gt, latest)
     finally:
         conn.close()
 
@@ -327,7 +272,7 @@ def main():
     passed(
         f"all three aggregate views match ground truth exactly after one clean run: "
         f"category totals, window/category cells, and latest-price ({gt['latest_state']['count']} products, "
-        f"20/20 sample rows incl. seq)"
+        f"all {len(latest)} latest-price rows)"
     )
 
 

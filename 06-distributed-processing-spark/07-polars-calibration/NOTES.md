@@ -15,7 +15,7 @@
 
 ## Calibration memo
 
-(fill in after completing the task — see the README's framing of the calibration question: where the crossover is on this machine, what changes at 50M/500M rows, and what would actually push a real team to reach for Spark)
+(fill in after completing the task — see the README's framing of the calibration question: what your timings show at the recorded scale, what a larger run would test, and when a pipeline would benefit from a distributed engine)
 
 ## What I learned
 

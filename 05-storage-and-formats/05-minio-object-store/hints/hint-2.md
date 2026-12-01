@@ -4,7 +4,7 @@ The fix for one-PUT-at-a-time uploading is a bounded pool of concurrent
 workers, each independently uploading a file and blocking on its own
 network round trip while the others proceed. "Bounded" matters on both
 ends: too few workers and you're barely better than serial; an unbounded
-number and you can overwhelm the connection pool (or MinIO itself) and get
+number and you can overwhelm the connection pool (or the S3 service) and get
 worse throughput, not better, plus you lose any predictability in resource
 use. A pool sized somewhere in the tens of workers is a reasonable starting
 point for a single-machine client talking to a single endpoint — this is a

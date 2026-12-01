@@ -21,7 +21,7 @@ Implement all five functions in `src/explore.py`:
 
 2. **`narrow_vs_wide_plans(spark, jsonl_dir)`** — build one pipeline that only ever needs a narrow dependency (filter + select, no grouping/join/repartition) and one that needs a wide dependency (a `groupBy` aggregation). Return both plans as text via `get_plan`.
 
-3. **`bootstrap_parquet_slice(spark, jsonl_dir, out_dir)`** — the one-time conversion step: read all raw JSONL, drop the unparseable lines, write the rest to Parquet at `out_dir`. This mirrors what task 06 will do properly (partitioned, to MinIO); here it's just enough Parquet to compare scan plans against.
+3. **`bootstrap_parquet_slice(spark, jsonl_dir, out_dir)`** — the one-time conversion step: read all raw JSONL, drop the unparseable lines, write the rest to Parquet at `out_dir`. This mirrors what task 06 will do properly (partitioned, to S3-compatible storage); here it's just enough Parquet to compare scan plans against.
 
 4. **`pushdown_comparison(spark, jsonl_dir, parquet_dir)`** — run the *same* filter + column-selection query against the JSONL source and against the Parquet you just wrote. Return both plans. Read what actually differs before you assume you know.
 

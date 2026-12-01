@@ -9,8 +9,9 @@ content are documented elsewhere.
 - `apache/airflow:3.1.0` (verified pullable via `docker manifest inspect`). Base OS: Debian 12
   (bookworm), Python 3.12.11, default user `airflow` (uid 50000, gid 0).
 - `postgres:16` for both the Airflow metadata db and the `warehouse` service.
-- `minio/minio:latest` + `minio/mc:latest`, matching the credential/bucket convention from
-  modules 05/06 (`sandbox` / `sandbox123`, one-shot `mc` init container).
+- SeaweedFS `4.56`, pinned by digest in Compose. Its `mini` command provisions `lake-06`
+  from `S3_BUCKET` and uses the local credentials `sandbox` / `sandbox123`. Airflow
+  connects to `s3:9000`; host validators use `SANDBOX_06_S3_PORT` (default `9601`).
 - `python:3.12-slim` for `alert-sink` (stdlib only, no pip installs).
 - pyspark `3.5.*` (resolved to 3.5.8 at build time) inside the custom Airflow image.
 - `hadoop-aws-3.3.4.jar` + `aws-java-sdk-bundle-1.12.262.jar`, pre-fetched from Maven Central
@@ -50,21 +51,6 @@ Login: **admin / admin**.
 - Fixed Fernet key is a throwaway dev value baked into `docker-compose.yml` — regenerate before
   ever reusing this compose file outside a sandbox.
 
-## Startup timing
-
-(measured on Windows 11 + Docker Desktop, `docker compose up -d` with a warm build cache — i.e.
-images already built)
-
-- All containers `Created` and started within ~5s of issuing `up -d`.
-- `airflow-postgres` and `minio` report healthy within ~1s (fast healthchecks, no real init work).
-- `airflow-init` (db migrate + FAB permission sync + admin user creation) takes ~15-20s, then exits 0.
-- `airflow-api-server` / `scheduler` / `dag-processor` / `triggerer` report healthy roughly 15-30s
-  after `airflow-init` completes (their own healthcheck `start_period` is 30s).
-- End-to-end, cold `up -d` to "everything healthy" is under 60s on this machine.
-- Image build from scratch (no cache) takes a few minutes, dominated by the `apt-get install
-  openjdk-17-jre-headless` layer and the pyspark pip install; the two jar `curl` downloads add
-  under 10s combined.
-
 ## Fast iteration loop: `airflow dags test`
 
 `airflow dags test <dag_id> <logical_date>` runs a DAG **in-process**, ignoring the scheduler
@@ -90,32 +76,12 @@ via the UI or `airflow dags list`.
   (bind-mounted from `./data/alerts` → `/alerts` in the container). `data/` is gitignored at the
   repo root (`**/data/`).
 
-## Verification results
+## Verification
 
-All PASS, run 2026-07-09:
-
-- `docker compose build` — all 5 images (4 airflow-* services sharing one build + alert-sink)
-  built clean. Hit a one-time race on cold cache: parallel `build:` targets sharing the
-  `sandbox-06-airflow:local` tag via the `x-airflow-common` anchor collided on "naming to image"
-  (see Gotchas). Building `airflow-init` alone first, then `docker compose build` again, fixed it.
-- `docker compose up -d` — all containers reached `Created`/`Started`; `airflow-postgres`,
-  `warehouse`, `minio`, `alert-sink` reported `healthy`; `airflow-init` ran migrate + admin user
-  creation and exited 0; `airflow-api-server`, `airflow-scheduler`, `airflow-dag-processor`,
-  `airflow-triggerer` all reached `healthy`.
-- Airflow UI: `curl http://localhost:8306/login` → HTTP 200. PASS.
-- Warehouse: `docker exec ... psql -U sandbox -d pipelines -c "\dn"` shows schemas `core`,
-  `mart`, `ops`, `staging`, `public`. PASS.
-- MinIO: bucket `lake-06` created by `minio-init` (log: "Bucket created successfully
-  `local/lake-06`", "bucket lake-06 ready"). PASS.
-- alert-sink: `GET /health` → 200 from inside the container. PASS.
-- `airflow dags list-import-errors` — no data found (smoke_env.py parses cleanly). PASS.
-- `airflow dags test smoke_env 2025-06-01` — DagRun finished with `state=success`; all three
-  tasks (`check_spark`, `check_alert_sink`, `check_warehouse`) succeeded. `check_spark` ran
-  `spark.range(10).count() == 10` locally and wrote/read a 5-row parquet dataset round-trip to
-  `s3a://lake-06/smoke_env/roundtrip` (verified independently afterward via `mc ls` inside the
-  minio container: `_SUCCESS` + 2 parquet part files present). PASS.
-- Alert file on host: `data/alerts/alerts.ndjson` contains the line
-  `{"source": "smoke_env", "level": "info"}` written by the `check_alert_sink` task. PASS.
-- `docker compose down` (no `-v`) — all containers and the network removed; named volumes
-  (`airflow-postgres-data`, `warehouse-data`, `minio-data`) survived, confirmed via
-  `docker volume ls`. PASS.
+- All services start and pass their Compose health checks after Airflow initialization.
+- The `smoke_env` DAG reads and writes warehouse data, sends an alert, and writes
+  and reads back a five-row Parquet dataset through Spark S3A at
+  `s3a://lake-06/smoke_env/roundtrip`.
+- The Spark validator and capstone helpers read Parquet on an overridden
+  host S3 port. The capstone drill deletes one test partition while its
+  neighboring partition stays readable.

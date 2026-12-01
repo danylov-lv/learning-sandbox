@@ -7,7 +7,7 @@ this task, not generic CDC-textbook answers.
 
 ## Exactly-once design and dedup key choice
 
-- Which key you deduplicate on -- (partition, offset) or source LSN -- and
+- Why (partition, offset) identifies each record in this topic, and
   why you picked it over the other.
 - Walk through the exact crash window `_maybe_crash` injects -- what state
   the mart is in, what Kafka thinks, and precisely why redelivery after

@@ -1,22 +1,6 @@
-"""Validator for 10-olap-clickhouse-duckdb task 04 -- ttl-and-lifecycle.
+"""Check that ClickHouse physically removes expired observations under TTL."""
 
-Computes the expected surviving row count LIVE against ClickHouse itself
-(SELECT count() FROM observations_raw WHERE scraped_at >= now() - INTERVAL
-15 MONTH) instead of trusting a static answer key -- since now() moves every
-day, the correct surviving count moves with it. The validator queries the
-SAME now()-relative cutoff the learner's table TTL uses, at the same moment
-it checks the learner's table, so both sides always agree regardless of
-what day this runs.
-
-Drops any leftover t04_* table, calls the learner's create_table_with_ttl
-and load_from_raw, then force_ttl, then asserts the surviving count and
-oldest surviving row match that live-computed expectation exactly.
-
-Run from this task's directory:
-
-    uv run python tests/validate.py
-"""
-
+import re
 import sys
 from pathlib import Path
 
@@ -29,7 +13,10 @@ from harness.common import (  # noqa: E402
     ch_client,
     ch_command,
     ch_query,
+    ch_sorting_columns,
+    ch_table_metadata,
     guarded,
+    matches_count,
     not_passed,
     passed,
 )
@@ -37,93 +24,119 @@ from harness.common import (  # noqa: E402
 import ttl  # noqa: E402
 
 TABLE = "t04_observations_ttl"
-RETENTION_MONTHS = 15
+EXPIRES_AT = "scraped_at + INTERVAL 15 MONTH"
+COLUMNS = "observation_id, product_id, seller_id, category, currency, price, in_stock, scraped_at"
+PROBE_ROWS = (
+    "SELECT toUInt64(18446744073709551614) + number AS observation_id, "
+    "toUInt32(1) AS product_id, toUInt32(1) AS seller_id, "
+    "'toys' AS category, 'USD' AS currency, toFloat64(12.50) AS price, "
+    "toUInt8(1) AS in_stock, "
+    "fromUnixTimestamp({fixture_time:UInt32}) - toIntervalMonth(if(number = 0, 18, 1)) AS scraped_at "
+    "FROM numbers(2)"
+)
 
 
-def _drop_t04(client):
-    ch_command(f"DROP TABLE IF EXISTS {TABLE}", client=client)
-
-
-def _expected_survivors_and_total(client):
-    total = ch_query("SELECT count() FROM observations_raw", client=client)[0][0]
-    expected = ch_query(
-        f"SELECT count() FROM observations_raw "
-        f"WHERE scraped_at >= now() - INTERVAL {RETENTION_MONTHS} MONTH",
-        client=client,
-    )[0][0]
-    return int(expected), int(total)
-
-
-def _cutoff(client):
+def _snapshot(client, source, where="1", params=None):
     return ch_query(
-        f"SELECT now() - INTERVAL {RETENTION_MONTHS} MONTH", client=client
-    )[0][0]
+        f"SELECT count(), minOrNull(scraped_at), sum(cityHash64({COLUMNS})) "
+        f"FROM ({source}) WHERE {where}",
+        params=params,
+        client=client,
+    )[0]
+
+
+def _time_us(client):
+    return ch_query("SELECT toUnixTimestamp64Micro(now64(6))", client=client)[0][0]
+
+
+def _check_table(client):
+    meta = ch_table_metadata(client, TABLE)
+    if meta["engine"] != "MergeTree" or ch_sorting_columns(meta) != ("category", "product_id", "scraped_at"):
+        not_passed(f"{TABLE} must use MergeTree ordered by (category, product_id, scraped_at)")
+    ddl = meta["create_table_query"].replace("`", "").lower()
+    if not re.search(
+        r"\bttl\s+(?:scraped_at\s*\+\s*tointervalmonth\(15\)"
+        r"|addmonths\(scraped_at,\s*15\))(?=\s*(?:delete\b|settings\b|$))",
+        ddl,
+    ):
+        not_passed(f"{TABLE} must expire rows 15 months after scraped_at using table-level TTL")
+
+
+def _check_force_command(client, started_at):
+    client.command("SYSTEM FLUSH LOGS")
+    actions = ch_query(
+        "SELECT query FROM system.query_log "
+        "WHERE type = 'QueryFinish' AND query_kind IN ('Alter', 'Optimize') "
+        "AND event_time_microseconds >= fromUnixTimestamp64Micro({started_at:Int64}) "
+        "AND positionCaseInsensitive(query, {table:String}) > 0",
+        params={"started_at": started_at, "table": TABLE},
+        client=client,
+    )
+    table_name = rf"(?:\w+\s*\.\s*)?{TABLE}\b"
+    force = re.compile(
+        rf"(?is)^\s*(?:OPTIMIZE\s+TABLE\s+{table_name}.*\bFINAL\b|"
+        rf"ALTER\s+TABLE\s+{table_name}.*\bMATERIALIZE\s+TTL\b)"
+    )
+    if not any(force.search(query.replace("`", "").replace('"', "")) for query, in actions):
+        not_passed(f"force_ttl() must explicitly apply TTL to {TABLE}")
 
 
 @guarded
 def main():
     client = ch_client()
     try:
-        expected_survivors, total = _expected_survivors_and_total(client)
-        if not (0 < expected_survivors < total):
-            not_passed(
-                f"live now()-relative expected_survivors={expected_survivors} out of "
-                f"total={total} is not a non-trivial split (must be strictly between "
-                "0 and total) -- the corpus's date range and the current date have "
-                "drifted apart from this task's 15-month-retention assumption; this is "
-                "a data/date problem, not something src/ttl.py can fix"
-            )
-
-        _drop_t04(client)
-
+        ch_command(f"DROP TABLE IF EXISTS {TABLE}", client=client)
         ttl.create_table_with_ttl(client)
-        ttl.load_from_raw(client)
+        _check_table(client)
 
-        # Lenient pre-force check: a merge COULD fire on insert, so this is
-        # informational, not a hard gate. The firm check is post-force.
-        before = ch_query(ttl.surviving_count_query(), client=client)[0][0]
-        if int(before) != total:
-            print(
-                f"note: count before force_ttl was {before}, expected {total} -- "
-                "a merge apparently already ran on insert; continuing"
-            )
+        raw = f"SELECT {COLUMNS} FROM observations_raw"
+        target = f"SELECT {COLUMNS} FROM {TABLE}"
+        fixture_time = _time_us(client) // 1_000_000
+        fixture_params = {"fixture_time": fixture_time}
+
+        client.command(f"SYSTEM STOP MERGES {TABLE}")
+        try:
+            ttl.load_from_raw(client)
+            if _snapshot(client, target) != _snapshot(client, raw):
+                not_passed(f"load_from_raw() must copy all observations unchanged into {TABLE}")
+            client.command(f"INSERT INTO {TABLE} ({COLUMNS}) {PROBE_ROWS}", parameters=fixture_params)
+            before, _, _ = _snapshot(client, target)
+            started_at = _time_us(client)
+        finally:
+            client.command(f"SYSTEM START MERGES {TABLE}")
 
         ttl.force_ttl(client)
+        ended_at = _time_us(client)
+        survivors, oldest, _ = _snapshot(client, target)
+        if not 0 < survivors < before:
+            not_passed(f"force_ttl() must remove expired rows and preserve live rows, got {survivors} of {before}")
+        if _snapshot(
+            client, target, f"{EXPIRES_AT} <= fromUnixTimestamp64Micro({{at:Int64}})",
+            {"at": started_at},
+        )[0]:
+            not_passed(f"{TABLE} still physically contains rows which expired before force_ttl() began")
 
-        survivors = ch_query(ttl.surviving_count_query(), client=client)[0][0]
-        survivors = int(survivors)
-        if survivors != expected_survivors:
-            not_passed(
-                f"surviving_count_query() returned {survivors}, expected exactly "
-                f"{expected_survivors} (live count of observations_raw rows with "
-                f"scraped_at >= now() - INTERVAL {RETENTION_MONTHS} MONTH) -- check "
-                "the TTL clause on t04_observations_ttl and that force_ttl actually "
-                "applied it"
-            )
-        if survivors >= total:
-            not_passed(
-                f"surviving_count_query() returned {survivors}, same as the full "
-                f"table ({total}) -- the TTL does not appear to have deleted "
-                "anything; check force_ttl actually forces a merge/TTL materialize"
-            )
-
-        cutoff = _cutoff(client)
-        oldest = ch_query(ttl.oldest_surviving_query(), client=client)[0][0]
-        if oldest is not None and oldest < cutoff:
-            not_passed(
-                f"oldest_surviving_query() returned {oldest}, which is older than "
-                f"the cutoff {cutoff} (now() - INTERVAL {RETENTION_MONTHS} MONTH) -- "
-                "a row that should have expired is still in the table"
-            )
-
-        passed(
-            f"TTL retained exactly {survivors} of {total} rows "
-            f"({survivors / total:.1%}), all with scraped_at >= {cutoff} "
-            f"(now() - INTERVAL {RETENTION_MONTHS} MONTH)"
+        eligible = f"{EXPIRES_AT} > fromUnixTimestamp64Micro({{at:Int64}})"
+        eligible_params = {"at": ended_at}
+        # Rows that reach expiry while force_ttl runs may be present or absent.
+        expected = _snapshot(
+            client, f"{raw} UNION ALL {PROBE_ROWS}", eligible, {**eligible_params, **fixture_params}
         )
+        if _snapshot(client, target, eligible, eligible_params) != expected:
+            not_passed(f"{TABLE} did not preserve all observations that were still live after force_ttl()")
+        _check_force_command(client, started_at)
+
+        count = ch_query(ttl.surviving_count_query(), client=client)
+        if len(count) != 1 or len(count[0]) != 1 or not matches_count(count[0][0], survivors):
+            not_passed(f"surviving_count_query() must report the physical survivor count ({survivors})")
+        oldest_rows = ch_query(ttl.oldest_surviving_query(), client=client)
+        if oldest_rows != [(oldest,)]:
+            not_passed(f"oldest_surviving_query() must report the oldest physical survivor ({oldest})")
+
+        passed(f"TTL retained {survivors} of {before} rows, with oldest remaining observation {oldest}")
     finally:
         try:
-            _drop_t04(client)
+            ch_command(f"DROP TABLE IF EXISTS {TABLE}", client=client)
         finally:
             client.close()
 
