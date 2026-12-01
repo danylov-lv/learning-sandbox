@@ -1,5 +1,7 @@
 # 01 — Cross-Source Price Spread
 
+[Reading guide](READING.md)
+
 ## Backstory
 
 Management wants a quick read on how price coverage and price levels differ

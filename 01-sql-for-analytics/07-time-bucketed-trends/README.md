@@ -1,5 +1,7 @@
 # 07 — Time-Bucketed Trends
 
+[Reading guide](READING.md)
+
 ## Backstory
 
 The sales team asked for a weekly trend chart: "how many prices are we tracking, and

@@ -1,5 +1,7 @@
 # 03 — Currency-Normalized Revenue
 
+[Reading guide](READING.md)
+
 ## Backstory
 
 Finance wants a monthly "observed market value" figure per source tier, in

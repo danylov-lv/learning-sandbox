@@ -1,5 +1,7 @@
 # 04 — Price Change Detection
 
+[Reading guide](READING.md)
+
 ## Backstory
 
 The alerting service you maintain pings the marketing channel whenever a tracked

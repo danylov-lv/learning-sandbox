@@ -1,5 +1,7 @@
 # 09 — Gaps and Islands
 
+[Reading guide](READING.md)
+
 ## Backstory
 
 Ops wants leverage in an upcoming supplier renegotiation: which (product, source)

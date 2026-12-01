@@ -1,5 +1,7 @@
 # 05 — Rolling Price Volatility
 
+[Reading guide](READING.md)
+
 ## Backstory
 
 Product pages are getting a "price stability" badge, driven by a volatility

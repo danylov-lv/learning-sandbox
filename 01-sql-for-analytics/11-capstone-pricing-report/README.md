@@ -1,5 +1,7 @@
 # 11 — Capstone: Quarterly Pricing Report
 
+[Reading guide](READING.md)
+
 ## Backstory
 
 Once a quarter, the CEO reads a one-page "market pricing report": for each top-level

@@ -15,13 +15,15 @@ Group material by what learners need to understand together. A reusable pattern 
 
 Use the module's `Lectures.md` as the course index. Give each chapter a learning outcome, a stable path, and any prerequisite reading. Mark planned chapters and link to published chapters from the index. Link the index from the module overview. With no chapter layout already in use, use `lectures/NN-topic.md` for chapters.
 
-Check the draft against the public exercise briefs and show where practice fits. If an exercise exposes a missing reusable concept, place its explanation in the shared course. For a planning request, deliver the outline and flag version-sensitive topics or open technical questions for verification during chapter writing.
+Check the draft against every public exercise brief. List each exercise's `<exercise>/READING.md` in the `Exercise reading map` in `Lectures.md`. Track guide status separately from chapter status. Mark a guide `Planned` with its path and link it when it is `Ready`.
+
+If an exercise exposes a missing reusable concept, place its explanation in the shared course. For a planning request, deliver the outline and flag version-sensitive topics or open technical questions for verification during chapter writing.
 
 ## Write the material
 
 For a shared chapter, explain the concept, the decisions it informs, and the conditions that affect those decisions. Use a self-contained example with its own scenario and data. Show intermediate results where they help the learner follow the reasoning. Add a short self-check when useful. Leave the graded exercise for the learner to solve.
 
-For an exercise reading guide, link to the specific sections the learner needs and say what to take from each. A few annotated links can be the complete guide. Put additional material beside the exercise only when a task-specific detail needs its own explanation.
+Write each exercise guide in its own `READING.md` and link to it from the exercise README. Use links to specific chapter headings and say what to take from each. A few annotated links can be the complete guide. Add an explanation in the guide only when the exercise requires a task-specific idea the shared chapters do not cover.
 
 ## Verify and resume
 
@@ -30,3 +32,5 @@ Consult primary sources for technical claims. Use documentation and release note
 Run executable examples in the documented environment and check the stated results. Run the project's applicable authoring checks. Record what remains unverified if a source or environment is unavailable.
 
 After a change, update the index and record pending verification and the next chapter in the existing tracker or the index. On resume, use the requested target or select the next planned chapter whose prerequisites are ready.
+
+Before calling the course complete, compare the reading map with the exercise directories. For each exercise, verify the guide exists, its README and the index link to it, and its links resolve to the intended chapter sections.

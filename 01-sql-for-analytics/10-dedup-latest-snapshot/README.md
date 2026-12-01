@@ -1,5 +1,7 @@
 # 10 — Dedup: Latest Snapshot
 
+[Reading guide](READING.md)
+
 ## Backstory
 
 The "current price" endpoint that other teams hit is backed by a query that picks the

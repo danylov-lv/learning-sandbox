@@ -1,5 +1,7 @@
 # 06 — Top-N Per Group
 
+[Reading guide](READING.md)
+
 ## Backstory
 
 Category managers get a monthly competitor report listing the 3 most

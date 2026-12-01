@@ -1,5 +1,7 @@
 # 08 — Scrape Coverage
 
+[Reading guide](READING.md)
+
 ## Backstory
 
 The scraping team reviews an hourly dashboard when a marketplace feed goes quiet.

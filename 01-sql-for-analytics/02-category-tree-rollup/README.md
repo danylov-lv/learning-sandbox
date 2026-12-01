@@ -1,5 +1,7 @@
 # 02 — Category Tree Rollup
 
+[Reading guide](READING.md)
+
 ## Backstory
 
 The category taxonomy in this warehouse was scraped off a retailer's site
