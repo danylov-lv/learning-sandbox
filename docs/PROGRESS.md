@@ -10,8 +10,8 @@ Flat checklist of all tasks across all modules. Checkboxes are ticked as tasks a
 - [x] 04-price-change-detection — consecutive-snapshot price-drop detection
 - [x] 05-rolling-price-volatility — 30-day RANGE-framed rolling volatility
 - [x] 06-top-n-per-group — top-3 products per level-2 category
-- [ ] 07-time-bucketed-trends — weekly trend bucketing with distinct counts
-- [ ] 08-scrape-coverage — hourly source coverage and missing observations
+- [x] 07-time-bucketed-trends — weekly trend bucketing with distinct counts
+- [x] 08-scrape-coverage — hourly source coverage and missing observations
 - [ ] 09-gaps-and-islands — longest out-of-stock streaks
 - [ ] 10-dedup-latest-snapshot — dedup to latest snapshot per pair
 - [ ] 11-capstone-pricing-report (capstone)
