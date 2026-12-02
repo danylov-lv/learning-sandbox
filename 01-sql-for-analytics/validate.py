@@ -33,7 +33,7 @@ TEMPORAL_COLUMNS = {
 def connect(dbname="sandbox", *, autocommit=False):
     return psycopg.connect(
         host=os.environ.get("SANDBOX_01_HOST", "localhost"),
-        port=int(os.environ.get("SANDBOX_01_PORT", "54301")),
+        port=int(os.environ.get("SANDBOX_01_PORT", "15432")),
         dbname=dbname,
         user="sandbox",
         password="sandbox",
@@ -99,7 +99,9 @@ def compare_result(description, rows, expected):
 
     expected_rows = expected["rows"]
     if len(rows) != len(expected_rows):
-        return f"row count mismatch: expected {len(expected_rows)} rows, got {len(rows)}"
+        return (
+            f"row count mismatch: expected {len(expected_rows)} rows, got {len(rows)}"
+        )
 
     try:
         actual = Counter(tuple(normalize_value(value) for value in row) for row in rows)
@@ -157,7 +159,8 @@ def validate_task(task_dir):
 
 def find_task_dirs():
     return sorted(
-        d for d in MODULE_DIR.iterdir()
+        d
+        for d in MODULE_DIR.iterdir()
         if d.is_dir() and len(d.name) > 3 and d.name[:2].isdigit() and d.name[2] == "-"
     )
 
