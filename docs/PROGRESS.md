@@ -12,12 +12,12 @@ Flat checklist of all tasks across all modules. Checkboxes are ticked as tasks a
 - [x] 06-top-n-per-group — top-3 products per level-2 category
 - [x] 07-time-bucketed-trends — weekly trend bucketing with distinct counts
 - [x] 08-scrape-coverage — hourly source coverage and missing observations
-- [ ] 09-gaps-and-islands — longest out-of-stock streaks
-- [ ] 10-dedup-latest-snapshot — dedup to latest snapshot per pair
-- [ ] 11-capstone-pricing-report (capstone)
-  - [ ] CP1: as-of converted monthly base
-  - [ ] CP2: rollup to root category + median
-  - [ ] CP3: month-over-month window + final shape
+- [x] 09-gaps-and-islands — longest out-of-stock streaks
+- [x] 10-dedup-latest-snapshot — dedup to latest snapshot per pair
+- [x] 11-capstone-pricing-report (capstone)
+  - [x] CP1: as-of converted monthly base
+  - [x] CP2: rollup to root category + median
+  - [x] CP3: month-over-month window + final shape
 
 ## 02-sql-optimization
 
