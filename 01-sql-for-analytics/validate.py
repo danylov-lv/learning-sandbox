@@ -33,7 +33,7 @@ TEMPORAL_COLUMNS = {
 def connect(dbname="sandbox", *, autocommit=False):
     return psycopg.connect(
         host=os.environ.get("SANDBOX_01_HOST", "localhost"),
-        port=int(os.environ.get("SANDBOX_01_PORT", "15432")),
+        port=int(os.environ.get("SANDBOX_01_PORT", "54301")),
         dbname=dbname,
         user="sandbox",
         password="sandbox",
