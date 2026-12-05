@@ -7,3 +7,14 @@
 --
 -- Constraints: orders, users only. No DDL/DML on products, order_items,
 -- reviews, payments, inventory_events, sellers, categories.
+explain (analyze, buffers) SELECT id, status, total_amount, created_at
+FROM orders
+WHERE user_id = 42
+ORDER BY created_at DESC
+LIMIT 20;
+
+-- for WHERE user_id filtering
+create index idx_orders_user_id on orders(user_id);
+
+-- for ORDER BY created_at ordering
+create index idx_orders_created_at on orders(created_at);
