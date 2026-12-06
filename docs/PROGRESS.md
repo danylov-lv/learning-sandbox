@@ -22,7 +22,7 @@ Flat checklist of all tasks across all modules. Checkboxes are ticked as tasks a
 ## 02-sql-optimization
 
 - [x] 01-read-the-plan — diagnose and fix a 6M-row order-lookup query via EXPLAIN
-- [ ] 02-support-dashboard — range-predicate customer-summary aggregate
+- [x] 02-support-dashboard — range-predicate customer-summary aggregate
 - [ ] 03-order-detail-join — fix a misordered composite index on order_items
 - [ ] 04-index-only-scan — covering index for a heap-free order-list query
 - [ ] 05-jsonb-containment — GIN index for JSONB brand-attribute containment

@@ -9,3 +9,13 @@
 --
 -- Constraints: orders, users only. No DDL/DML on products, order_items,
 -- reviews, payments, inventory_events, sellers, categories.
+explain (analyze, buffers) SELECT count(*) AS orders_90d,
+       COALESCE(sum(total_amount), 0) AS spend_90d,
+       max(created_at) AS last_order_at
+FROM orders
+WHERE user_id = 42
+  AND created_at >= now() - interval '90 days';
+
+drop index idx_orders_user_id;
+drop index idx_orders_created_at;
+create index idx_orders_user_id_created_at on orders(user_id, created_at);
