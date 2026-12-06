@@ -1,5 +1,7 @@
 # Module 04 — Data Modeling
 
+[Lectures and exercise reading guides](Lectures.md)
+
 ## Backstory
 
 PriceWatch is a price-tracking platform: shops list products, prices get

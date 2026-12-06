@@ -1,5 +1,7 @@
 # 03 — Star Schema
 
+[Reading guide](READING.md)
+
 ## Backstory
 
 The analytics team has been joining your OLTP tables and SCD2 history tables

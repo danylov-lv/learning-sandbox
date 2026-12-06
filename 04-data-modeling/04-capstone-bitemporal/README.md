@@ -1,5 +1,7 @@
 # 04 — Capstone: Bitemporal Modeling
 
+[Reading guide](READING.md)
+
 ## Backstory
 
 PriceWatch just signed its first enterprise client, and their data team

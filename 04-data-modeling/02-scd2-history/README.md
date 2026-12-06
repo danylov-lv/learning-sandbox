@@ -1,5 +1,7 @@
 # 02 — SCD2 History
 
+[Reading guide](READING.md)
+
 ## Backstory
 
 The relational core from task 01 answers "what's true now" fine, but the

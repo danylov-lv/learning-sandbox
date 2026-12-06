@@ -1,5 +1,7 @@
 # 01 — Relational Core
 
+[Reading guide](READING.md)
+
 ## Backstory
 
 PriceWatch has been running on raw JSONL dumps for a year: every scrape, every
