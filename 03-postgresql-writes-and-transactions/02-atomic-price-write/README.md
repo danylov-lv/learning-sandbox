@@ -1,5 +1,7 @@
 # 02 — Atomic price write
 
+[Reading guide](READING.md)
+
 ## Backstory
 
 A worker can fail between recording an observation and updating the current price. Readers need to see both writes together.

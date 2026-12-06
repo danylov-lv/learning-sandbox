@@ -1,5 +1,7 @@
 # 06 — Isolation and snapshots
 
+[Reading guide](READING.md)
+
 ## Backstory
 
 A stock report reads the same product several times while another session updates it.

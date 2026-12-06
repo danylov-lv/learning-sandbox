@@ -1,5 +1,7 @@
 # 07 — Row locks and deadlocks
 
+[Reading guide](READING.md)
+
 ## Backstory
 
 Two stock workers update the same products in opposite orders. Each can hold a lock the other needs.

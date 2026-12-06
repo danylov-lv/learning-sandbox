@@ -1,5 +1,7 @@
 # 04 — Idempotent upsert
 
+[Reading guide](READING.md)
+
 ## Backstory
 
 A scraper retries deliveries and can report an older observation after a newer price is already visible.

@@ -1,5 +1,7 @@
 # 08 — Serializable retries
 
+[Reading guide](READING.md)
+
 ## Backstory
 
 Two scrapers reserve monitoring slots on separate rows. The sum of units must stay within one shared limit.

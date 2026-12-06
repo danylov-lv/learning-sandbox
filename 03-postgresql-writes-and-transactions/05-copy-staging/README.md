@@ -1,5 +1,7 @@
 # 05 — COPY and staging
 
+[Reading guide](READING.md)
+
 ## Backstory
 
 A supplier switches to CSV exports. Load them in bulk and handle repeats within the same file.

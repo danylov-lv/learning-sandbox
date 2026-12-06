@@ -1,5 +1,7 @@
 # 03 — Savepoints
 
+[Reading guide](READING.md)
+
 ## Backstory
 
 Supplier notes are optional. One duplicate or blank note should leave the rest of the import eligible for commit.

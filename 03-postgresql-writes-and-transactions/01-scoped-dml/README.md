@@ -1,5 +1,7 @@
 # 01 — Scoped DML
 
+[Reading guide](READING.md)
+
 ## Backstory
 
 An operator must correct one imported price without touching nearby versions or another source.

@@ -12,6 +12,8 @@ follows SQL Optimization in the [course map](../README.md). It provides its
 own schema and PostgreSQL service. Windows with Docker and the repository's
 Python tooling is sufficient. There is no external broker or source API.
 
+See the [lectures and exercise reading map](Lectures.md).
+
 ## Quick start
 
 From the module root, run the following commands.

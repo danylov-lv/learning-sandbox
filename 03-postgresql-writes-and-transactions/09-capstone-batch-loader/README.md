@@ -1,5 +1,7 @@
 # 09 — Capstone — batch loader
 
+[Reading guide](READING.md)
+
 ## Backstory
 
 A restarted worker can receive a previously committed batch. Two workers may receive the same batch ID or batches with overlapping events.
