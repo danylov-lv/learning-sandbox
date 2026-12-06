@@ -1,5 +1,7 @@
 # 12 — Worker Lock Queue
 
+[Reading guide](READING.md)
+
 ## Backstory
 
 Payment reconciliation runs as a fleet of workers: each one claims a batch

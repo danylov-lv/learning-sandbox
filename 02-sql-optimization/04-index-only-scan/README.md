@@ -1,5 +1,7 @@
 # 04 — Index-Only Scan
 
+[Reading guide](READING.md)
+
 ## Backstory
 
 Two fires down, one to go this week. The mobile team is back — "My orders"

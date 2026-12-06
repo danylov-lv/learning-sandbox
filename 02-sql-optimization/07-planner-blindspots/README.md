@@ -1,5 +1,7 @@
 # 07 — Planner Blindspots
 
+[Reading guide](READING.md)
+
 ## Backstory
 
 The account page, the support dashboard, and the mobile order list are all

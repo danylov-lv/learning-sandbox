@@ -1,5 +1,7 @@
 # 06 — Trigram Search
 
+[Reading guide](READING.md)
+
 ## Backstory
 
 "The real search service was never finished" is the kind of sentence that

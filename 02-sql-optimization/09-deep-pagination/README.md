@@ -1,5 +1,7 @@
 # 09 — Deep Pagination
 
+[Reading guide](READING.md)
+
 ## Backstory
 
 The admin UI has an "inventory event feed" — a paged table of every stock

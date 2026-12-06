@@ -18,6 +18,9 @@ built around one screaming production query or one quietly-decaying piece of
 infrastructure, ending in a capstone where you audit the whole database cold,
 the way a senior engineer would on day one of owning it.
 
+See the [lectures](Lectures.md) for the chapter sequence and exercise
+reading map.
+
 ## Setup
 
 Prerequisites: Docker with compose v2, uv.

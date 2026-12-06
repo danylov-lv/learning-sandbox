@@ -1,5 +1,7 @@
 # 01 — Read the Plan
 
+[Reading guide](READING.md)
+
 ## Backstory
 
 Kupitron is yours now — inherited along with whatever the previous team left

@@ -1,5 +1,7 @@
 # 02 — Support Dashboard
 
+[Reading guide](READING.md)
+
 ## Backstory
 
 With the account page fixed, the next fire comes from support. Every time

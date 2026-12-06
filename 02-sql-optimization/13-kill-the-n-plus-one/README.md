@@ -1,5 +1,7 @@
 # 13 — Kill the N+1
 
+[Reading guide](READING.md)
+
 ## Backstory
 
 The internal support dashboard renders a customer's recent orders with

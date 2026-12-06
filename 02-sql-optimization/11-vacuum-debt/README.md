@@ -1,5 +1,7 @@
 # 11 — Vacuum Debt
 
+[Reading guide](READING.md)
+
 ## Backstory
 
 Disk usage on the marketplace DB keeps climbing, and nobody can point to a

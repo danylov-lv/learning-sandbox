@@ -1,5 +1,7 @@
 # 03 — Order Detail Join
 
+[Reading guide](READING.md)
+
 ## Backstory
 
 Packing slips are backing up in the warehouse. Every time a picker scans an

@@ -1,5 +1,7 @@
 # 10 — Partition the Firehose
 
+[Reading guide](READING.md)
+
 ## Backstory
 
 `inventory_events` is an append-heavy time series: every stock movement in

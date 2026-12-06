@@ -1,5 +1,7 @@
 # 08 — Index Audit: Reviews
 
+[Reading guide](READING.md)
+
 ## Backstory
 
 Nothing about `reviews` is screaming right now — that's exactly why nobody

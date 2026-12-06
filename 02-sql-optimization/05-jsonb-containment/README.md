@@ -1,5 +1,7 @@
 # 05 — JSONB Containment
 
+[Reading guide](READING.md)
+
 ## Backstory
 
 Marketing bought a traffic campaign that lands users straight on brand

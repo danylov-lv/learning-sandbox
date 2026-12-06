@@ -5,7 +5,7 @@ This inventory tracks generated learning materials. See [learner progress](../PR
 ## Generated content
 
 - [x] 01-sql-for-analytics — 11 generated tasks. See the [lecture index](../../01-sql-for-analytics/Lectures.md) for chapter publication and verification.
-- [x] 02-sql-optimization
+- [x] 02-sql-optimization — 14 generated tasks. See the [lecture index](../../02-sql-optimization/Lectures.md) for the 13 chapters, exercise reading guides, and verification.
 - [x] 03-postgresql-writes-and-transactions - 9 generated tasks. See the [learning-path and verification record](../../03-postgresql-writes-and-transactions/.authoring/verification.md).
 - [x] 04-data-modeling
 - [x] 05-storage-and-formats

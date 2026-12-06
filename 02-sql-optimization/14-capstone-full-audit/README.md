@@ -1,5 +1,7 @@
 # 14 — Capstone: Full Database Audit
 
+[Reading guide](READING.md)
+
 ## Backstory
 
 You've spent the last several weeks firefighting individual slow queries in
