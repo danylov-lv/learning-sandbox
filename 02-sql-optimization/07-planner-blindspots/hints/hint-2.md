@@ -8,7 +8,7 @@ status` — for the *whole* table, and then again restricted to just the
 last 30-90 days. Do the numbers for "processing" match, for either
 window?
 
-`seed/schema.sql`'s comment on `orders` mentions `autovacuum_enabled =
-off`. What does that imply for how often `ANALYZE` runs on this table, and
-therefore how current `pg_stats` actually is relative to what got loaded
-into `orders` most recently?
+Check `pg_class.reloptions` for `orders` and compare the last manual and
+automatic analysis times in `pg_stat_user_tables` with the latest data.
+What do the settings and timestamps imply about the freshness of
+`pg_stats`?

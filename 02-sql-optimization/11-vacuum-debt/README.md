@@ -28,10 +28,7 @@ and make sure this can't quietly happen again.
 
 ## What's given
 
-- `seed/schema.sql` — the live schema (read-only reference; do not edit, do
-  not run it against the DB). Read the comments on `orders`, `payments`,
-  and `inventory_events` — the `autovacuum_enabled = off` reloptions are
-  right there in the `CREATE TABLE` blocks.
+- `seed/schema.sql` — the baseline schema (read-only reference).
 - A live Postgres 16 instance at `localhost:54302` (db/user/pass:
   `sandbox`), container `02-sql-optimization-postgres-1`. `orders` has
   6.0M rows, `payments` 5.7M, `inventory_events` 9.0M — all three carry

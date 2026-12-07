@@ -1,10 +1,8 @@
 # Authoring notes: tasks 12, 13 (spoilers)
 
 Off-limits for learners before attempting the corresponding task. These
-two tasks are not part of the 01-08 defect-letter sequence in
-`../seed/schema.sql` — they exercise application-side/concurrency patterns
-using disposable arenas or the live schema's existing (unfixed) shape,
-not new planted schema defects.
+tasks exercise application and concurrency patterns using disposable
+tables or the [baseline schema](schema-defects.md).
 
 All measurements below taken on the live dev container
 (`02-sql-optimization-postgres-1`, Postgres 16, `shared_buffers=1GB`).

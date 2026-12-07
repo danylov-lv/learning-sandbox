@@ -1,8 +1,7 @@
 # Authoring notes: tasks 01, 02, 04, 07 (spoilers)
 
-Off-limits for learners before attempting the corresponding task. Read
-`../seed/schema.sql`'s header comments first for the full defect list this
-references by letter.
+Off-limits for learners before attempting the corresponding task. See the
+[baseline defect list](schema-defects.md) for the labels used here.
 
 All measurements below taken on the live dev container
 (`02-sql-optimization-postgres-1`, Postgres 16, `shared_buffers=1GB`,
@@ -149,10 +148,7 @@ task's `tests/check.py` — they are not asserted as absolutes anywhere.
   them once `ANALYZE` actually re-samples the table's current contents —
   the real defect is staleness (no `ANALYZE` since the recent-phase bulk
   load with autovacuum off), not the statistics-target number itself.
-  This is *not* what the task's surface framing implies (defect (g)'s
-  schema comment says "low statistics target ... planner misestimates"),
-  but it is what the live data actually shows, so the task and checker are
-  written to accept "just `ANALYZE`" as a fully valid fix alongside
+  The task and checker accept "just `ANALYZE`" as a fully valid fix alongside
   "bump `SET STATISTICS` + `ANALYZE`" — the README frames the statistics
   target as one lever to reason about, not a hard requirement, and
   `check.py` only asserts on resulting plan quality, not on which SQL

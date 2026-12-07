@@ -25,16 +25,9 @@ one customer at a time.
 - A live Postgres 16 instance at `localhost:54302` (db/user/pass:
   `sandbox`). `orders` has 6.0M rows, `order_items` 13.8M, `products`
   2.0M, `payments` 5.7M.
-- **A note on the stock schema**: `orders` has no index on `user_id` yet
-  (that's task 01/02's territory) and `order_items` has no index leading
-  with `order_id` (that's task 03's territory — defect (b) in
-  `seed/schema.sql`). You are not required to add either index for this
-  task; the point here is the *query count*, not raw milliseconds. If
-  you've already done tasks 01-03 on this same database, the fixed version
-  will additionally be fast in absolute terms; if you haven't, it'll still
-  be dramatically fewer round trips, just against unindexed tables. The
-  checker's timing output is informational only for exactly this reason —
-  it does not gate on absolute milliseconds.
+- **Timing context**: Index changes from earlier tasks may affect timings
+  on your database. The checker grades query count and reports timing for
+  information.
 
 ## What's required
 

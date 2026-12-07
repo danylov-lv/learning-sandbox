@@ -18,9 +18,7 @@ rows in the process.
 
 ## What's given
 
-- `seed/schema.sql` — the live schema (read-only reference; do not edit, do
-  not run it against the DB). Read the comment on `inventory_events` —
-  defect (c) is this task's subject.
+- `seed/schema.sql` — the baseline schema (read-only reference).
 - A live Postgres 16 instance at `localhost:54302` (db/user/pass:
   `sandbox`), container `02-sql-optimization-postgres-1`. `inventory_events`
   has 9.0M rows. The earliest and latest timestamps depend on when you

@@ -1,9 +1,6 @@
 """Seed the Kupitron marketplace database.
 
-Deterministic (fixed seeds), vectorized generation -> CSV files in data/ ->
-COPY into Postgres. Includes a mid-seed ANALYZE, a bulk load of the most
-recent 6 months without re-analyzing, and an update-churn phase. All of this
-is deliberate: see ../.authoring/notes.md (spoilers) before changing anything.
+Generate deterministic CSV batches in data/ and load them into Postgres.
 
 Usage:
     uv run python seed/generate.py --scale 1.0
@@ -76,8 +73,6 @@ COUNTRY_W = np.array([0.28, 0.14, 0.12, 0.10, 0.09, 0.08, 0.06, 0.06, 0.04, 0.03
 SELLER_TIERS = ["basic", "silver", "gold", "platinum"]
 TIER_W = np.array([0.80, 0.15, 0.04, 0.01])
 
-# order status mix differs between "old" and "recent" orders on purpose:
-# the mid-seed ANALYZE only ever sees the old mix (defect g).
 ORDER_STATUSES = ["pending", "paid", "processing", "shipped", "delivered", "cancelled", "refunded"]
 STATUS_W_OLD = np.array([0.01, 0.02, 0.02, 0.04, 0.78, 0.08, 0.05])
 STATUS_W_RECENT = np.array([0.10, 0.15, 0.12, 0.20, 0.35, 0.06, 0.02])
@@ -454,19 +449,15 @@ def main():
         copy_csv(cur, "payments", "id, order_id, external_ref, amount, status, created_at", DATA_DIR / "payments_old.csv")
         copy_csv(cur, "inventory_events", "id, product_id, event_type, qty_delta, occurred_at", DATA_DIR / "inventory_events_old.csv")
 
-        t = time.time()
         cur.execute("ANALYZE")
-        log(f"mid-seed ANALYZE done ({time.time() - t:.1f}s) — recent data is loaded AFTER this on purpose")
+        log("initial load complete")
 
-        # phase 2: last 6 months, bulk-loaded with no re-ANALYZE (defect g)
         copy_csv(cur, "orders", "id, user_id, status, total_amount, created_at", DATA_DIR / "orders_recent.csv")
         copy_csv(cur, "order_items", "id, order_id, product_id, quantity, unit_price", DATA_DIR / "order_items_recent.csv")
         copy_csv(cur, "payments", "id, order_id, external_ref, amount, status, created_at", DATA_DIR / "payments_recent.csv")
         copy_csv(cur, "inventory_events", "id, product_id, event_type, qty_delta, occurred_at", DATA_DIR / "inventory_events_recent.csv")
 
-        # churn phase: months of status transitions compressed into one pass.
-        # autovacuum is disabled on these tables (schema), so dead tuples stay.
-        log("churn phase (mass UPDATEs, defect f)...")
+        log("applying marketplace updates...")
         churn = [
             ("orders", "UPDATE orders SET status = 'delivered' WHERE status = 'shipped' AND id % 2 = 0"),
             ("orders", "UPDATE orders SET status = 'shipped' WHERE status = 'processing' AND id % 3 <> 0"),

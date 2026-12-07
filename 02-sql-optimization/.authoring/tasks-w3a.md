@@ -1,8 +1,7 @@
 # Authoring notes: tasks 09, 10 (spoilers)
 
-Off-limits for learners before attempting the corresponding task. Read
-`../seed/schema.sql`'s header comments first for the full defect list this
-references by letter.
+Off-limits for learners before attempting the corresponding task. See the
+[baseline defect list](schema-defects.md) for the labels used here.
 
 All measurements below taken on the live dev container
 (`02-sql-optimization-postgres-1`, Postgres 16, `shared_buffers=1GB`,

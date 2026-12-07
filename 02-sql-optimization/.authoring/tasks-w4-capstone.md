@@ -1,11 +1,9 @@
 # Authoring notes: task 14 (capstone-full-audit) (spoilers)
 
-Off-limits for learners before attempting the corresponding task. Read
-`../seed/schema.sql`'s header comments first for the full defect list this
-references by letter. This task is a synthesis capstone: eight new
-workload queries (`workload/qc01.sql`..`qc08.sql`), each exercising one or
-more of the defects from `seed/schema.sql`, with different text than
-tasks 01-13's queries.
+Off-limits for learners before attempting the corresponding task. See the
+[baseline defect list](schema-defects.md) for the labels used here. The
+capstone exercises those defects through eight new workload queries
+(`workload/qc01.sql` through `qc08.sql`).
 
 All measurements below taken on the live dev container
 (`02-sql-optimization-postgres-1`, Postgres 16, `shared_buffers=1GB`),

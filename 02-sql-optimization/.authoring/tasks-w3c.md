@@ -1,8 +1,7 @@
 # Authoring notes: task 11 (spoilers)
 
-Off-limits for learners before attempting the corresponding task. Read
-`../seed/schema.sql`'s header comments first for the full defect list this
-references by letter.
+Off-limits for learners before attempting the corresponding task. See the
+[baseline defect list](schema-defects.md) for the labels used here.
 
 ## 11-vacuum-debt
 

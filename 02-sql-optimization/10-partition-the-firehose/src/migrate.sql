@@ -2,8 +2,7 @@
 --
 -- inventory_events is a 9M-row, append-heavy time series. Every ops query
 -- filters a recent window; monthly retention DELETEs are slow and leave
--- bloat (450k dead tuples already, per seed/schema.sql's comment on
--- defect (c)). Migrate it to monthly RANGE partitions so retention becomes
+-- bloat. Migrate it to monthly RANGE partitions so retention becomes
 -- DROP/DETACH and recent-window queries prune to the partitions that
 -- matter.
 --

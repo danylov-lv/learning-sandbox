@@ -3,15 +3,10 @@
 ## Backstory
 
 You've inherited Kupitron, a marketplace database that has been in production
-long enough to accumulate every kind of damage: `orders` at 6 million rows
-with the wrong indexes for the queries actually run against it,
-`order_items` at 13.8 million rows with an index that *looks* right but
-isn't, `products` at 2 million rows with unindexed JSONB and no substring
-search, `reviews` carrying five indexes nobody can explain, `inventory_events`
-at 9 million rows growing unbounded with three tables' worth of vacuum debt
-behind it, and a payment-reconciliation worker fleet that serializes on locks
-instead of running in parallel. None of this was one dramatic outage — it's
-the ordinary residue of years of "just ship it," and now it's your job.
+for years. Customer pages are slowing down, warehouse reports miss their
+deadlines, disk usage keeps climbing, and payment-reconciliation workers
+fall behind as traffic grows. Your job is to investigate these symptoms
+against the live workload.
 
 This is priority #1 in this repo's learning path. Fourteen tasks, each
 built around one screaming production query or one quietly-decaying piece of
@@ -37,9 +32,8 @@ To use a different host port, set `SANDBOX_02_PORT` for Compose and
 `PGPORT` to the same value for the seed script, tools, and validators.
 
 `seed/generate.py` deterministically generates the Kupitron dataset (fixed
-seed), applies `seed/schema.sql`, bulk-loads via `COPY`, and runs a
-mid-seed `ANALYZE` plus an update-churn phase — all deliberate, see the
-schema and tasks 07/11 for why. At scale 1.0 it seeds roughly: 1.0M `users`,
+seed), applies `seed/schema.sql`, and bulk-loads via `COPY`. At scale 1.0
+it seeds roughly: 1.0M `users`,
 2.0M `products`, 6.0M `orders`, 13.8M `order_items`, 3.0M `reviews`, 5.7M
 `payments`, 9.0M `inventory_events`. **Do not change `--scale`/`SCALE`** —
 every task's checker and baseline assume the default scale-1.0 dataset.
@@ -123,31 +117,28 @@ its indexes and data.
   its own `src/` (`given_query.sql`, `page_query.sql`, `claim.sql`, etc.) or,
   for the capstone, `workload/qc01.sql`-`qc08.sql`.
 
-## Warning: spoilers in `.authoring/` and schema comments
+## Schema reference and authoring notes
 
-`.authoring/` at the module root documents every planted defect and the
-intended fix for each task — it is off-limits until *after* you've finished
-(and validated) the task in question. The same goes for the header comments
-inside `seed/schema.sql`: they mark *where* a defect is, which you'll
-inevitably see just reading the schema, but the `.authoring/tasks-w*.md`
-notes go further and give away the intended fix. At minimum, don't open
-`.authoring/` mid-task.
+Use [the baseline schema](seed/schema.sql) as a read-only DDL reference.
+Inspect the live database to account for any changes you have applied since
+seeding. Read `.authoring/` after finishing the relevant task. It documents
+the planted defects and grading rationale.
 
 ## Tasks
 
 | # | Task | What it's about | Evenings |
 |---|------|------------------|----------|
-| 01 | read-the-plan | diagnose a 6M-row `orders` lookup via `EXPLAIN`, fix with the right composite index | 1 |
+| 01 | read-the-plan | use `EXPLAIN` to diagnose and speed up a lookup on a 6M-row table | 1 |
 | 02 | support-dashboard | range-predicate aggregate over `orders`; decide whether task 01's index already covers it or a new one is needed | 1 |
-| 03 | order-detail-join | figure out why an index containing `order_id` on `order_items` still isn't used, fix the column order | 1 |
+| 03 | order-detail-join | diagnose why an order detail join remains slow despite an existing index | 1 |
 | 04 | index-only-scan | build a covering index and understand `Index Scan` vs. `Index Only Scan` and `Heap Fetches` | 1 |
 | 05 | jsonb-containment | index JSONB `@>` containment on `products.attrs` with a GIN index | 1 |
 | 06 | trigram-search | fix a leading-wildcard `ILIKE '%term%'` search with `pg_trgm` trigram indexing | 1 |
-| 07 | planner-blindspots | diagnose a stale-statistics-driven bad plan on `orders.status`, fix with `ANALYZE`/statistics target | 1-2 |
+| 07 | planner-blindspots | investigate large row-estimate errors in a fulfillment query | 1-2 |
 | 08 | index-audit-reviews | audit five indexes on `reviews` against a documented read workload, drop the redundant ones | 1-2 |
 | 09 | deep-pagination | replace an `OFFSET`/`LIMIT` deep-page query on `inventory_events` with keyset pagination | 1 |
 | 10 | partition-the-firehose | migrate `inventory_events` to monthly `PARTITION BY RANGE` for pruning and fast retention | 1-2 |
-| 11 | vacuum-debt | quantify and remediate vacuum debt on three tables with disabled autovacuum | 1 |
+| 11 | vacuum-debt | quantify and remediate vacuum debt on three busy tables | 1 |
 | 12 | worker-lock-queue | fix a payment-reconciliation claim query that serializes workers via row locks, using `FOR UPDATE SKIP LOCKED` | 1-2 |
 | 13 | kill-the-n-plus-one | rewrite a 1+2*N query dashboard fetch into a constant number of set-based queries | 1 |
 | 14 | capstone-full-audit | **capstone** — cold audit of the whole reset database, 8 workload queries, written report | 2-4 |

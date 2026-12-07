@@ -20,9 +20,7 @@ missing access paths. It's what the planner *believes* about the data.
 
 ## What's given
 
-- `seed/schema.sql` — the live schema (read-only reference; do not edit, do
-  not run it against the DB). Read the comments on `orders` closely —
-  every defect on this table is documented there.
+- `seed/schema.sql` — the baseline schema (read-only reference).
 - `src/given_query.sql` — the query this task is about. **Do not modify
   this file.** It is provided, not written by you.
 - `tools/plan_check.py` — plan-assertion library used by the checker,
@@ -41,16 +39,11 @@ missing access paths. It's what the planner *believes* about the data.
    estimated row count at each node against the actual row count. Find the
    node where these two numbers are wildly apart — not off by a little,
    off by orders of magnitude.
-2. Once you've found it, ask *why* the planner would believe that. What
-   does Postgres use to estimate how many rows a `status = 'processing'`
-   filter will match? Where does that information come from, and how
-   current is it, given what `seed/schema.sql`'s comments say about
-   `autovacuum` on this table?
-3. Look at `orders.status`'s statistics target (`\d+ orders` or query
-   `pg_attribute`/`pg_stats` directly) and think about whether — given how
-   few distinct values `status` actually has — the target size is really
-   the limiting factor, or whether the bigger problem is simply that the
-   planner has never looked at the data in its current shape.
+2. Compare what PostgreSQL knows about `orders.status` with the distribution
+   in the live table. Use `pg_stats` and measurements from the data.
+3. Check the column's statistics target and the table's maintenance
+   settings and history. Use those observations to explain the discrepancy
+   before deciding what to change.
 4. Write your fix into `07-planner-blindspots/src/fix.sql` and apply it
    against the live database yourself.
 5. You may touch only `orders` and `users`. Do not modify `products`,

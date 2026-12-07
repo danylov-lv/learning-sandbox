@@ -39,7 +39,7 @@ volume.
 - The same live Postgres 16 instance the rest of this module uses, at
   `localhost:54302` (db/user/pass: `sandbox`), container
   `02-sql-optimization-postgres-1` — now reset to stock.
-- `../seed/schema.sql` — the schema, with its defect comments. Read it.
+- `../seed/schema.sql` — the baseline schema (read-only reference).
 - `../tools/plan_check.py`, `../tools/baseline.py` — the same libraries used
   throughout this module.
 - `workload/qc01.sql` through `workload/qc08.sql` — eight queries, each

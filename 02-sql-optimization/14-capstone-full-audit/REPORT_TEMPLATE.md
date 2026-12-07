@@ -60,10 +60,8 @@ you find, and what did you do about it?
 
 ## 7. Type-Hygiene Findings
 
-`orders.total_amount` / `payments.amount` as `numeric(30,10)`, `status`
-columns as `varchar(10)`, `orders.user_id` (`bigint`) vs. `users.id`
-(`int4`). Analysis only -- no migration required. What would you actually
-recommend, and why (or why not)?
+Review the types used for join keys, monetary amounts, and status fields.
+Explain what you would change and why. This section requires analysis only.
 
 ## 8. Remaining Risks / Next Steps
 
