@@ -7,3 +7,11 @@
 --
 -- Constraints: order_items, products, reviews only. No DDL/DML on orders,
 -- users, payments, inventory_events, sellers, categories.
+explain (analyze, buffers) SELECT id, title, price, attrs
+FROM products
+WHERE attrs @> '{"brand": "Peakline"}'
+  AND price < 150
+ORDER BY created_at DESC
+LIMIT 48;
+
+create index idx_products_attrs on products using gin(attrs jsonb_path_ops);

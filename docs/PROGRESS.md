@@ -25,7 +25,7 @@ Flat checklist of all tasks across all modules. Checkboxes are ticked as tasks a
 - [x] 02-support-dashboard — range-predicate customer-summary aggregate
 - [x] 03-order-detail-join — fix a misordered composite index on order_items
 - [x] 04-index-only-scan — covering index for a heap-free order-list query
-- [ ] 05-jsonb-containment — GIN index for JSONB brand-attribute containment
+- [x] 05-jsonb-containment — GIN index for JSONB brand-attribute containment
 - [ ] 06-trigram-search — pg_trgm index for leading-wildcard title search
 - [ ] 07-planner-blindspots — fix a stale-statistics-driven bad plan
 - [ ] 08-index-audit-reviews — drop redundant indexes against a documented workload
