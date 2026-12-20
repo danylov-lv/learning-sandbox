@@ -7,3 +7,16 @@
 --
 -- Constraints: order_items, products, reviews only. No DDL/DML on orders,
 -- users, payments, inventory_events, sellers, categories.
+select *
+from pg_indexes
+where tablename = 'reviews';
+
+explain (analyze, buffers) SELECT count(*)
+FROM reviews
+WHERE product_id = $1;
+
+-- no feature / query for full text search
+drop index idx_reviews_review_text;
+
+-- covered by other 2 composite indexes (product_id + created_at/rating)
+drop index idx_reviews_product_id;

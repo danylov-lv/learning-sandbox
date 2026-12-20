@@ -27,8 +27,8 @@ Flat checklist of all tasks across all modules. Checkboxes are ticked as tasks a
 - [x] 04-index-only-scan — covering index for a heap-free order-list query
 - [x] 05-jsonb-containment — GIN index for JSONB brand-attribute containment
 - [x] 06-trigram-search — pg_trgm index for leading-wildcard title search
-- [ ] 07-planner-blindspots — fix a stale-statistics-driven bad plan
-- [ ] 08-index-audit-reviews — drop redundant indexes against a documented workload
+- [x] 07-planner-blindspots — fix a stale-statistics-driven bad plan
+- [x] 08-index-audit-reviews — drop redundant indexes against a documented workload
 - [ ] 09-deep-pagination — keyset rewrite of a deep OFFSET/LIMIT page
 - [ ] 10-partition-the-firehose — monthly RANGE partitioning for inventory_events
 - [ ] 11-vacuum-debt — remediate vacuum debt on three never-vacuumed tables
