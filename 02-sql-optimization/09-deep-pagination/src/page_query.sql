@@ -13,9 +13,9 @@
 -- Write a WHERE clause that walks the (occurred_at, id) ordering forward
 -- from that cursor, in the same DESC, DESC order as the given query, then
 -- LIMIT 100. No OFFSET anywhere in your query.
---
--- TODO: replace this stub with your keyset query.
+
 SELECT id, product_id, event_type, qty_delta, occurred_at
 FROM inventory_events
-WHERE false
+WHERE (occurred_at, id) < (%(cursor_occurred_at)s, %(cursor_id)s)
+ORDER BY occurred_at DESC, id DESC
 LIMIT 100;

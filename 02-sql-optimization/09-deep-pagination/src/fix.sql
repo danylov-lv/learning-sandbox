@@ -10,3 +10,8 @@
 -- database yourself (this file is not run for you).
 --
 -- Constraints: inventory_events only. No DDL/DML on any other table.
+explain (analyze, buffers) SELECT id, product_id, event_type, qty_delta, occurred_at
+FROM inventory_events
+WHERE (occurred_at, id) < ('2025-06-12', 120000)
+ORDER BY occurred_at DESC, id DESC
+LIMIT 100;
