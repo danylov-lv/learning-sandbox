@@ -9,3 +9,18 @@
 -- Do not run this against the shared sandbox DB blindly -- read the README
 -- for why VACUUM FULL needs a different decision than plain VACUUM here,
 -- table by table.
+
+alter table orders set (
+    autovacuum_enabled = true,
+    autovacuum_vacuum_scale_factor = 0.2,
+    autovacuum_analyze_scale_factor = 0.1
+);
+alter table payments set (
+    autovacuum_enabled = true,
+    autovacuum_vacuum_scale_factor = 0.2,
+    autovacuum_analyze_scale_factor = 0.1
+);
+
+vacuum orders;
+vacuum payments;
+vacuum inventory_events;
