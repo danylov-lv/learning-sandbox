@@ -5,16 +5,16 @@
 --
 -- This is the STOCK starting point, not a solution. Rewrite this file.
 
-UPDATE payments_queue_arena
-SET status = 'claimed',
+update payments_queue_arena
+set status = 'claimed',
     claimed_by = %(worker_id)s,
     claimed_at = now()
-WHERE id IN (
-    SELECT id
-    FROM payments_queue_arena
-    WHERE status = 'pending'
-    ORDER BY id
-    LIMIT %(batch_size)s
-    FOR UPDATE
+where id in (
+    select id
+    from payments_queue_arena
+    where status = 'pending'
+    order by id
+    limit %(batch_size)s
+    for update skip locked
 )
-RETURNING id
+returning id
