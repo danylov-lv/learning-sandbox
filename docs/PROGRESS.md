@@ -32,8 +32,8 @@ Flat checklist of all tasks across all modules. Checkboxes are ticked as tasks a
 - [x] 09-deep-pagination — keyset rewrite of a deep OFFSET/LIMIT page
 - [x] 10-partition-the-firehose — monthly RANGE partitioning for inventory_events
 - [x] 11-vacuum-debt — remediate vacuum debt on three never-vacuumed tables
-- [ ] 12-worker-lock-queue — SKIP LOCKED claim query for parallel workers
-- [ ] 13-kill-the-n-plus-one — constant-query rewrite of a dashboard fetch
+- [x] 12-worker-lock-queue — SKIP LOCKED claim query for parallel workers
+- [x] 13-kill-the-n-plus-one — constant-query rewrite of a dashboard fetch
 - [ ] 14-capstone-full-audit (capstone)
   - [ ] CP1: diagnose and baseline
   - [ ] CP2: fix the hot paths
